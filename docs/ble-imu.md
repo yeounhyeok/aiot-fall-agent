@@ -16,3 +16,21 @@ python3 -m runtime live --ble-address "$UNO_BLE_ADDRESS" --asr-dir /models/whisp
 **데이터 계약:** 목표 측정 주기는 100 Hz입니다. 알림 1건 = 20바이트로, 표본 순번·보드 `micros()`(각 uint32 little-endian) + 가속도 XYZ·각속도 XYZ(각 int16 big-endian)입니다. CNN은 USB와 동일한 단위·전처리·3초 창을 사용합니다. 빠진 순번과 잘못된 표본 간격을 건너 이어 붙이지 않습니다. 단절·장기 지연은 ‘정상/회복’으로 판정하지 않고 오류로 종료합니다. 무선 상태를 복구한 뒤 프로그램을 다시 시작하세요.
 
 **USB 백업:** 같은 R4 스케치에서 BLE 구독이 없고 PC/Jetson 시리얼 포트가 열려 있으면 USB로 `IMU1` 프레임을 출력합니다. BLE 프로그램을 종료하고 USB 데이터 케이블을 Jetson에 연결한 뒤 `--ble-address` 대신 `--port /dev/ttyACM0`(실제 포트로 교체)를 사용하세요. BLE 초기화 장애 시에는 기존 유선 스케치를 별도로 사용할 수 있습니다. 실제 보드 펌웨어 업로드, BLE 링크의 지속 처리율, 착용 상태에서의 동작은 검증 전입니다.
+
+
+## Nano 33 BLE (무선 착용 센서)
+
+UNO R4 WiFi 대신 Nano 33 BLE(BMI270)를 센서로 쓰는 경로입니다. 센서만 무선이며 음성은 BLE로 보내지 않습니다.
+**상태: 컴파일만 검증(arduino:mbed_nano 4.6.0, ArduinoBLE 2.1.0, BMI270_BMM150 1.2.4). 실기 미검증.**
+
+1. 업로드: `firmware/nano33_ble_imu/nano33_ble_imu.ino` (보드 `Arduino Nano 33 BLE`). 업로드 뒤 USB를 뽑고 보조배터리로 켭니다. 이름 `Fall-IMU`.
+2. 링크 점검(Jetson, torch 불필요): `python -m runtime.ble_imu scan` → `python -m runtime.ble_imu check <주소> --seconds 15`.
+   - 합격 기준: 약 100 Hz, `seq_gaps=0`, 간격 8~12 ms 이탈 0. 아니면 런타임이 3초 창을 계속 리셋합니다.
+   - 정지 상태 평균 가속도가 유선 기준(왼쪽 골반, USB 아래: x≈+1.0 g)과 같은 방향인지 확인합니다. 축이 다르면 모델이 기울기를 잘못 봅니다.
+3. 실행: 기존 `BluetoothIMU` 경로 그대로(`runtime/__main__.py`).
+
+설계 요점
+- 샘플은 MPU6050 스케일(가속도 2048 LSB/g, 자이로 16.4 LSB/dps)로 보내 수신부와 CNN을 바꾸지 않습니다.
+- 라이브러리 기본 ±4 g는 실측 낙상 최대 5.3 g를 자르므로, 펌웨어가 ACC_RANGE를 ±16 g로 바꾸고 읽어서 확인합니다(실패 시 LED 빠른 점멸).
+- 100 Hz를 20바이트 알림(기본 MTU 23)으로 보내면 연결 간격 10 ms 이하가 필요합니다. 펌웨어는 MTU를 77로 올리고, 수신부가 알림당 샘플 수 K(1~5)를 협상합니다(길이가 잘리면 줄임, 실패하면 오류). K=1은 기존 20바이트 형식과 같습니다.
+- 알림 헤더의 seq/시각으로 누락·지연을 수신부가 감지해 창을 리셋합니다.
