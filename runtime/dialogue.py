@@ -27,7 +27,7 @@ ASSETS = {
     'tokenizer_config.json': '3ae24e088bb83a2aaa76a3bf6e3f1cef13e78b53',
     'vocab.json': '90e797dd4fd05d9dea443d702ca06be2463c5f2f',
 }
-GGUF = 'Fall-Agent-Qwen3.5-2B-step592-Q4_K_M.gguf'
+GGUF = 'Fall-Agent-Qwen3.5-2B-stage2-Q4_K_M.gguf'
 SYSTEM = '낙상 확인 장치의 관측 대화(history)를 읽고 마지막 발화에 근거해 JSON 객체 하나만 출력하세요. evidence는 관측 발화의 근거, call은 name과 arguments.reason, next_prompt는 후속 질문 경로입니다. 도움 요청은 raise_alert/help_requested, 오경보 확인은 close_event/false_alarm, 불명확하면 ask_checkin/unclear_reply를 사용하세요. ask_checkin의 경로는 clarify_status, repeat_last, offer_help 중 하나이고 그 밖에는 null입니다. 관측되지 않은 말을 추측하지 마세요.'
 RATE = 16000
 LISTEN_SECONDS = 5

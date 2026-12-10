@@ -7,7 +7,7 @@
 - Supply the five mono 16-bit PCM prompt WAVs (`initial_check`, `clarify_status`, `offer_help`, `raise_alert`, `close_event`) in `device_audio/wav/`. `say()` waits for the existing WAV player to finish. `repeat_last` repeats only a successfully played question.
 - Supply ALSA `aplay` and `arecord` and select usable speaker and microphone PCMs (`aplay -L`, `arecord -L`). `check()` opens both: it discards a short capture and plays silence. This checks that a PCM opens, not that a person can hear the speaker or that the correct microphone is selected.
 - Pre-stage a local `seastar105/whisper-small-komixv2` snapshot (Korean fine-tune of whisper-small; third-party, trained on AI Hub data, no licence stated on the Hub page) at revision `bb0a94da846d5d1b7001bb90810dea630a333084`, including real `model.safetensors` bytes, tokenizer and processor assets (see `ASSETS` in the module). Copy symlink targets as well, not just Hub snapshot links. Startup checks the digests and loads local files only. Set `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`. The Python environment needs compatible NumPy, torch and Transformers; `arecord` captures five seconds of 16 kHz mono S16_LE PCM straight into memory. Digital/near silence returns an empty string; a capture error is not silence. Noise can still produce a hallucinated transcript.
-- Pre-stage the separately built `Fall-Agent-Qwen3.5-2B-step592-Q4_K_M.gguf`. Verify its SHA-256 against the build's trusted manifest before starting `llama-server -m /models/Fall-Agent-Qwen3.5-2B-step592-Q4_K_M.gguf --host 127.0.0.1 --port 8080 -c 2048 -np 1`. Disable server prompt/request-body logging. The adapter checks `GET /health` and the `model_path` basename in `GET /props`; a filename is **not** a digest attestation. Router-mode servers and `/v1/chat/completions` proxies are not supported.
+- Pre-stage the separately built `Fall-Agent-Qwen3.5-2B-stage2-Q4_K_M.gguf` (Hub: `yeopeter1031/aiot-fall-qwen3.5-2b-gguf-r2`, SHA-256 `47cd169c7dba3c5fb20957ffa39773de63f53af2395b464e68074ed975ee83cc`; the earlier `...-step592-...` r1 file is no longer accepted by the adapter because its filename differs). Verify its SHA-256 against the build's trusted manifest before starting `llama-server -m /models/Fall-Agent-Qwen3.5-2B-stage2-Q4_K_M.gguf --host 127.0.0.1 --port 8080 -c 2048 -np 1`. Disable server prompt/request-body logging. The adapter checks `GET /health` and the `model_path` basename in `GET /props`; a filename is **not** a digest attestation. Router-mode servers and `/v1/chat/completions` proxies are not supported.
 
 ```python
 from runtime.dialogue import LocalDialogue
@@ -26,6 +26,8 @@ After `say(clip_id)` succeeds, record the **actual spoken question text**, senso
 ## Verification scope
 
 Physical microphone/speaker playback, wired sensing and live GGUF inference together on the target Jetson have not been verified. The adapter does not automatically download models.
+
+**Dialogue model (stage 2).** Compared with r1 on the same text harness, stage 2 gave no wrong alert and no wrong close on 20 + 35 author-labelled sentences × 10 prompt conditions, and matched 15 of 15 (r1: 12 of 15) real recordings of one speaker in a quiet room through the pinned ASR. Expected actions were assigned by the author; the 35 sentences share their design list with the training rows, and noise, other speakers and mixed-intent utterances were not tested. See the Hub model card for details.
 
 ## 무응답 정책 (no_response_alert)
 
