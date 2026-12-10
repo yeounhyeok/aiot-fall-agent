@@ -237,6 +237,12 @@ class LocalDialogue:
         return decision
 
     def notify(self, decision, *, no_response=False):
-        from notifications.discord_alert import notify_decision
+        backend = os.environ.get('FALL_AGENT_ALERT_BACKEND', 'discord')  # 'discord' (default) or 'telegram'
+        if backend == 'telegram':
+            from notifications.telegram_alert import notify_decision
+        elif backend == 'discord':
+            from notifications.discord_alert import notify_decision
+        else:
+            return 'invalid_config', None
         extra = {'no_response': True} if no_response else {}  # ordinary help alerts keep the original call shape
         return notify_decision(validate(decision), **extra)

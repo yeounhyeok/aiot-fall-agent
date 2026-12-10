@@ -1,6 +1,7 @@
 """Adapter contract tests; no hardware, model weights or webhook access."""
 import hashlib
 import json
+import os
 import unittest
 from unittest.mock import patch
 
@@ -77,6 +78,15 @@ class LocalDialogueTests(unittest.TestCase):
             with self.assertRaises(d.DialogueError):
                 self.adapter.notify(dict(self.alert, next_prompt='offer_help'))
             notifier.assert_called_once()
+
+    def test_notify_backend_selection(self):
+        with patch.dict(os.environ, {'FALL_AGENT_ALERT_BACKEND': 'telegram'}), \
+                patch('notifications.telegram_alert.notify_decision', return_value=('sent', '1')) as tg, \
+                patch('notifications.discord_alert.notify_decision') as dc:
+            self.assertEqual(self.adapter.notify(self.alert), ('sent', '1'))
+            tg.assert_called_once_with(self.alert); dc.assert_not_called()
+        with patch.dict(os.environ, {'FALL_AGENT_ALERT_BACKEND': 'sms'}):
+            self.assertEqual(self.adapter.notify(self.alert), ('invalid_config', None))
 
 
 if __name__ == '__main__':

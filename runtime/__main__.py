@@ -26,7 +26,7 @@ def main():
     live.add_argument('--log-dir', type=Path, default=DEFAULT_ROOT, help='run logs: raw samples, window scores, events (default logs/)')
     live.add_argument('--no-log', action='store_true', help='do not record this run')
     live.add_argument('--no-silence-alert',action='store_true',help='do not escalate when no question gets any spoken reply')
-    live.add_argument('--once',action='store_true'); live.add_argument('--discord',action='store_true',help='explicitly allow a real alert')
+    live.add_argument('--once',action='store_true'); live.add_argument('--discord','--alerts',dest='discord',action='store_true',help='explicitly allow a real alert (backend: FALL_AGENT_ALERT_BACKEND=discord|telegram, default discord)')
     args = p.parse_args()
     if args.mode == 'replay':
         from .replay import Replay
