@@ -10,7 +10,7 @@
 4. [로컬 대화 준비](local-dialogue.md)에 따라 기존 마이크·스피커와 WAV, Whisper, GGUF 서버를 준비한 뒤 저장소 루트에서 실행합니다. 주소와 경로는 실제 값으로 바꾸세요.
 
 ```sh
-python3 -m runtime live --ble-address "$UNO_BLE_ADDRESS" --asr-dir /models/whisper-base
+python3 -m runtime live --ble-address "$UNO_BLE_ADDRESS" --asr-dir /models/whisper-small-komixv2
 ```
 
 **데이터 계약:** 목표 측정 주기는 100 Hz입니다. 알림 1건 = 20바이트로, 표본 순번·보드 `micros()`(각 uint32 little-endian) + 가속도 XYZ·각속도 XYZ(각 int16 big-endian)입니다. CNN은 USB와 동일한 단위·전처리·3초 창을 사용합니다. 빠진 순번과 잘못된 표본 간격을 건너 이어 붙이지 않습니다. 단절·장기 지연은 ‘정상/회복’으로 판정하지 않고 오류로 종료합니다. 무선 상태를 복구한 뒤 프로그램을 다시 시작하세요.

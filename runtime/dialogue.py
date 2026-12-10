@@ -10,21 +10,22 @@ import sys
 from urllib.parse import urlsplit
 
 
-ASR_REVISION = 'e37978b90ca9030d5170a5c07aadb050351a65bb'
+ASR_REPO = 'seastar105/whisper-small-komixv2'  # Korean fine-tune of openai/whisper-small (third-party, AI Hub data)
+ASR_REVISION = 'bb0a94da846d5d1b7001bb90810dea630a333084'
 # SHA-256 of the weight blob and Git blob IDs of the processor/config assets
-# in openai/whisper-base at ASR_REVISION (also works with copied snapshots).
-WEIGHTS_SHA256 = '07cadb9f25677c8d50df603e66a98fbd842cce45047139baeb16e6219a1e807b'
+# in ASR_REPO at ASR_REVISION (also works with copied snapshots). The repo has no tokenizer.json;
+# the tokenizer is built from vocab.json/merges.txt, which are pinned below.
+WEIGHTS_SHA256 = '370b648897cd6800d43f76c03d9db8acebd9cd8cc6347ff26905e432800c0400'
 ASSETS = {
     'added_tokens.json': 'e3d256c988462aa153dcabe2aa38b8e9b436c06f',
-    'config.json': '708cca09e7e8a9364e444efe8b4f9c2691fc5f51',
-    'generation_config.json': '38eda87a0b22fdb85af5dfa14cf065147337137a',
+    'config.json': '84a8a699e54d0e7806caadd391262d794036d655',
+    'generation_config.json': '82c6bf2d3b14b88ea91c0e08193180db22a559e8',
     'merges.txt': '6038932a2a1f09a66991b1c2adae0d14066fa29e',
     'normalizer.json': 'dd6ae819ad738ac1a546e9f9282ef325c33b9ea0',
-    'preprocessor_config.json': 'c2048dfa9fd94a052e62e908d2c4dfb18534b4d2',
+    'preprocessor_config.json': '91876762a536a746d268353c5cba57286e76b058',
     'special_tokens_map.json': 'bf69932dca4b3719b59fdd8f6cc1978109509f6c',
-    'tokenizer.json': '1e95340ff836fad1b5932e800fb7b8c5e6d78a74',
-    'tokenizer_config.json': 'd13b786c04765fb1a06492b53587752cd67665ea',
-    'vocab.json': 'd7016e21da8776c8a9d577d0f559600f09a240eb',
+    'tokenizer_config.json': '3ae24e088bb83a2aaa76a3bf6e3f1cef13e78b53',
+    'vocab.json': '90e797dd4fd05d9dea443d702ca06be2463c5f2f',
 }
 GGUF = 'Fall-Agent-Qwen3.5-2B-step592-Q4_K_M.gguf'
 SYSTEM = '낙상 확인 장치의 관측 대화(history)를 읽고 마지막 발화에 근거해 JSON 객체 하나만 출력하세요. evidence는 관측 발화의 근거, call은 name과 arguments.reason, next_prompt는 후속 질문 경로입니다. 도움 요청은 raise_alert/help_requested, 오경보 확인은 close_event/false_alarm, 불명확하면 ask_checkin/unclear_reply를 사용하세요. ask_checkin의 경로는 clarify_status, repeat_last, offer_help 중 하나이고 그 밖에는 null입니다. 관측되지 않은 말을 추측하지 마세요.'

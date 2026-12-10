@@ -6,13 +6,13 @@
 
 - Supply the five mono 16-bit PCM prompt WAVs (`initial_check`, `clarify_status`, `offer_help`, `raise_alert`, `close_event`) in `device_audio/wav/`. `say()` waits for the existing WAV player to finish. `repeat_last` repeats only a successfully played question.
 - Supply ALSA `aplay` and `arecord` and select usable speaker and microphone PCMs (`aplay -L`, `arecord -L`). `check()` opens both: it discards a short capture and plays silence. This checks that a PCM opens, not that a person can hear the speaker or that the correct microphone is selected.
-- Pre-stage a local `openai/whisper-base` snapshot at revision `e37978b90ca9030d5170a5c07aadb050351a65bb`, including real `model.safetensors` bytes, tokenizer and processor assets (see `ASSETS` in the module). Copy symlink targets as well, not just Hub snapshot links. Startup checks the digests and loads local files only. Set `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`. The Python environment needs compatible NumPy, torch and Transformers; `arecord` captures five seconds of 16 kHz mono S16_LE PCM straight into memory. Digital/near silence returns an empty string; a capture error is not silence. Noise can still produce a hallucinated transcript.
+- Pre-stage a local `seastar105/whisper-small-komixv2` snapshot (Korean fine-tune of whisper-small; third-party, trained on AI Hub data, no licence stated on the Hub page) at revision `bb0a94da846d5d1b7001bb90810dea630a333084`, including real `model.safetensors` bytes, tokenizer and processor assets (see `ASSETS` in the module). Copy symlink targets as well, not just Hub snapshot links. Startup checks the digests and loads local files only. Set `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`. The Python environment needs compatible NumPy, torch and Transformers; `arecord` captures five seconds of 16 kHz mono S16_LE PCM straight into memory. Digital/near silence returns an empty string; a capture error is not silence. Noise can still produce a hallucinated transcript.
 - Pre-stage the separately built `Fall-Agent-Qwen3.5-2B-step592-Q4_K_M.gguf`. Verify its SHA-256 against the build's trusted manifest before starting `llama-server -m /models/Fall-Agent-Qwen3.5-2B-step592-Q4_K_M.gguf --host 127.0.0.1 --port 8080 -c 2048 -np 1`. Disable server prompt/request-body logging. The adapter checks `GET /health` and the `model_path` basename in `GET /props`; a filename is **not** a digest attestation. Router-mode servers and `/v1/chat/completions` proxies are not supported.
 
 ```python
 from runtime.dialogue import LocalDialogue
 
-io = LocalDialogue(pack='device_audio/wav', asr_dir='/models/whisper-base',
+io = LocalDialogue(pack='device_audio/wav', asr_dir='/models/whisper-small-komixv2',
                    endpoint='http://127.0.0.1:8080', mic=None, speaker=None)
 io.check()  # checks local resources only; no Discord send
 ```
@@ -35,3 +35,7 @@ Physical microphone/speaker playback, wired sensing and live GGUF inference toge
 - 말은 없지만 괜찮은 사람(예: 폰을 보지 못함)에게도 알림이 갈 수 있습니다. 오경보 쪽으로 기울인 선택입니다. 센서의 회복 여부는 이 판단에 쓰지 않습니다.
 - 끄려면 `--no-silence-alert`. 실행 기록의 `meta`에 `silence_alert` 값이 남습니다.
 - 모델이 빈 발화에 대해 `raise_alert`를 내는 경우(환각)는 기존 `decide()` 검사가 그대로 막습니다(`terminal decision on silence`). 이 정책은 모델 판정이 아니라 컨트롤러가 직접 결정합니다.
+
+### ASR 모델 선택 (2026-12-10)
+
+학습 데이터를 만들 때는 `openai/whisper-base`로 합성 음성을 전사했지만(README ②), 런타임 ASR은 `seastar105/whisper-small-komixv2`로 바꿨습니다. 같은 15문장 실녹음(운혁 님 1명, 조용한 실내, gpu CPU)에서 글자 오류율은 base 14.9%, small 8.2%, ko-base 7.5%, ko-small 4.5%였습니다(전사 중앙값 0.24~0.98 s, Jetson 미측정). 이 수치는 일반 정확도가 아닙니다. 학습 때 전사기와 런타임 전사기가 다르다는 점은 LLM 쪽 분포 차이로 남습니다.
