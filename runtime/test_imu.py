@@ -219,6 +219,20 @@ class EnsembleCheckpointTests(unittest.TestCase):
                 imu.Checkpoint(Path(d))
 
 
+class WindowStreamResetContract(unittest.TestCase):
+    """fall_ble_check.py (teammate's BLE check script) wraps WindowStream.reset() with a no-argument function and counts calls."""
+
+    def test_reset_is_argumentless_and_lost_goes_through_it(self):
+        seen, calls = [], []
+        ws = imu.WindowStream(lambda rows: 0.0, on_reset=lambda reason, info: seen.append(reason))
+        orig = ws.reset
+        ws.reset = lambda: (calls.append(1), orig())
+        ws.push((0, 0, (0, 0, 1, 0, 0, 0)))
+        ws.push((5, 50000, (0, 0, 1, 0, 0, 0)))   # seq jump
+        self.assertEqual(seen, ['discontinuity'])
+        self.assertEqual(len(calls), 1)
+
+
 class RunLogTests(unittest.TestCase):
     def setUp(self):
         import tempfile

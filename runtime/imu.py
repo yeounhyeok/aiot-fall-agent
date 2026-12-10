@@ -96,12 +96,15 @@ class WindowStream:
     def __init__(self, score, on_reset=None):
         self.score = score
         self.on_reset = on_reset
-        self.rows = ()
         self.reset()
 
-    def reset(self, reason=None, **info):
-        if reason and self.on_reset:
+    def lost(self, reason, **info):
+        """Drop the window because of a stream fault and report why (run log). reset() keeps its no-argument contract."""
+        if self.on_reset:
             self.on_reset(reason, dict(info, had_rows=len(self.rows)))
+        self.reset()
+
+    def reset(self):
         self.rows = deque(maxlen=WINDOW)
         self.ticks = deque(maxlen=WINDOW)
         self.prev = None
@@ -112,7 +115,7 @@ class WindowStream:
         if self.prev is not None:
             old_seq, old_us = self.prev
             if seq != ((old_seq + 1) & U32) or not 8000 <= ((us - old_us) & U32) <= 12000:
-                self.reset('discontinuity', seq=seq, prev_seq=old_seq, dt_us=(us - old_us) & U32)
+                self.lost('discontinuity', seq=seq, prev_seq=old_seq, dt_us=(us - old_us) & U32)
         self.prev = seq, us
         self.ticks.append(us)
         self.rows.append(axes)
@@ -120,7 +123,7 @@ class WindowStream:
         if self.count >= WINDOW and (self.count - WINDOW) % STRIDE == 0:
             elapsed = (us - self.ticks[0]) & U32
             if abs(elapsed - (WINDOW - 1) * 10000) > (WINDOW - 1) * 300:
-                self.reset('rate_drift', elapsed_us=elapsed)  # each interval looked plausible, but the rate drifted >3%
+                self.lost('rate_drift', elapsed_us=elapsed)  # each interval looked plausible, but the rate drifted >3%
                 return None
             return self.score(self.rows)
         return None
@@ -209,7 +212,7 @@ class WiredIMU:
                         frame = parse_frame(line)
                     except ValueError:
                         self.runlog.event('parse_error', line=line[:60].decode('ascii', 'replace'))
-                        self.stream.reset('parse_error')
+                        self.stream.lost('parse_error')
                         self.pending = None
                         continue
                     now = time.monotonic()
