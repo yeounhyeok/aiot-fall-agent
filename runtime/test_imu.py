@@ -89,7 +89,7 @@ class WireTests(unittest.TestCase):
 class CheckpointTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.score = imu.Checkpoint(DETECTOR)
+        cls.score = imu.Checkpoint(DETECTOR, 'synth_v1')  # archived expected values belong to the original net
 
     def test_archived_stream_scores_and_first_candidate(self):
         for kind, expected, is_fall in [('stand', 0.0000430603, False), ('topple', 0.999999523, True)]:
@@ -178,6 +178,39 @@ class CheckpointTests(unittest.TestCase):
                 sensor.wait_candidate()
             with self.assertRaisesRegex(imu.SensorError, 'I2C fault'):
                 sensor.snapshot()
+
+
+class EnsembleCheckpointTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.ens = imu.Checkpoint(DETECTOR)
+
+    def test_default_is_five_net_ensemble(self):
+        self.assertEqual((self.ens.variant, len(self.ens.nets)), ('ensemble', 5))
+
+    def test_score_is_mean_of_member_probabilities(self):
+        rows = np.array(archive('stand')[:300], dtype=np.float32)  # topple saturates at 1.0 for every member
+        feats = self.ens.torch.from_numpy(self.ens.feats(rows[:, :3], rows[:, 3:]))[None]
+        with self.ens.torch.inference_mode():
+            member = [n(feats).sigmoid().item() for n in self.ens.nets]
+        self.assertGreater(max(member) - min(member), 0.0)  # members really differ
+        self.assertAlmostEqual(self.ens(rows), sum(member) / 5, places=9)
+
+    def test_archived_streams_classified(self):
+        for kind, is_fall in [('stand', False), ('topple', True)]:
+            stream = imu.WindowStream(self.ens)
+            ps = [p for i, row in enumerate(archive(kind)) if (p := stream.push((i, i*10000, row))) is not None]
+            self.assertEqual([p > 0.5 for p in ps], [is_fall] * 5, kind)
+
+    def test_tampered_checkpoint_rejected(self):
+        import shutil, tempfile
+        with tempfile.TemporaryDirectory() as d:
+            shutil.copytree(DETECTOR / 'scripts', Path(d) / 'scripts')
+            shutil.copytree(DETECTOR / 'weights', Path(d) / 'weights')
+            w = Path(d) / 'weights/net_stage2_all_s3.pt'
+            w.write_bytes(w.read_bytes() + b'x')
+            with self.assertRaisesRegex(ValueError, 'SHA-256'):
+                imu.Checkpoint(Path(d))
 
 
 if __name__ == '__main__':

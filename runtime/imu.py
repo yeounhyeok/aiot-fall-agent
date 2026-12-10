@@ -3,6 +3,7 @@ import argparse
 from collections import deque
 import hashlib
 import importlib.util
+import io
 import math
 from pathlib import Path
 import re
@@ -13,6 +14,15 @@ import time
 
 DETECTOR = Path(__file__).resolve().parents[1] / 'detector'
 SHA256 = '65e192e9b62cbd7458219029458fe7a2eb9811232def307d637bbe7402c592e4'
+# Stage-2 ensemble: synthetic pre-train -> full fine-tune on the 42 Nano 33 trials (5 seeds, mean window probability).
+ENSEMBLE = {
+    'weights/net_stage2_all_s0.pt': '090e8a768d3c1378d766a1935398392db69c8d8258a0d036a407c61fcce415a1',
+    'weights/net_stage2_all_s1.pt': '1569aeb0531c47a4f7b395c578a7f5dc09315c1e9d9416420e5b024c21660e5b',
+    'weights/net_stage2_all_s2.pt': '32235c78d59fbe081a476d2c35a8d681f544988dd75a9b539478fdf51497e4b4',
+    'weights/net_stage2_all_s3.pt': 'c8116b8260dba6762018925c6144f2bfb0393a7dcd1ac585182689571dcd71d1',
+    'weights/net_stage2_all_s4.pt': 'e73f82ca6280b18ba7a3ea8c866c06684bdb41e8798bb4d2e7ea22de79ebffa3',
+}
+VARIANTS = {'ensemble': ENSEMBLE, 'synth_v1': {'weights/net_synth_v1.pt': SHA256}}
 U32 = 0xffffffff
 FRAME = re.compile(rb'IMU1,(\d{1,10}),(\d{1,10}),([0-9A-Fa-f]{28})\r?\n')
 WINDOW, STRIDE, RECENT = 300, 25, 50
@@ -42,13 +52,13 @@ def parse_frame(line):
 
 
 class Checkpoint:
-    def __init__(self, detector_dir):
+    """Frozen CPU CNN(s). 'ensemble' = mean sigmoid of the 5 stage-2 nets; 'synth_v1' = original synthetic-only net."""
+    def __init__(self, detector_dir, variant='ensemble'):
         import numpy as np
         import torch
+        if variant not in VARIANTS:
+            raise ValueError(f'unknown model variant: {variant}')
         root = Path(detector_dir)
-        weights = root / 'weights/net_synth_v1.pt'
-        if hashlib.sha256(weights.read_bytes()).hexdigest() != SHA256:
-            raise ValueError('unexpected synth_v1 checkpoint SHA-256')
         # Use the released feature function and Net rather than maintaining a copy.
         spec = importlib.util.spec_from_file_location('_fall_detector', root / 'scripts/train_eval.py')
         model = importlib.util.module_from_spec(spec)
@@ -56,15 +66,22 @@ class Checkpoint:
         if (model.FS, model.W, model.STRIDE) != (100, WINDOW, STRIDE):
             raise ValueError('incompatible detector cadence')
         torch.set_num_threads(1)
-        self.net = model.Net().cpu().eval()
-        self.net.load_state_dict(torch.load(weights, map_location='cpu', weights_only=True), strict=True)
+        self.nets = []
+        for rel, sha in VARIANTS[variant].items():
+            raw = (root / rel).read_bytes()
+            if hashlib.sha256(raw).hexdigest() != sha:
+                raise ValueError(f'unexpected checkpoint SHA-256: {rel}')
+            net = model.Net().cpu().eval()  # hash and load the same bytes
+            net.load_state_dict(torch.load(io.BytesIO(raw), map_location='cpu', weights_only=True), strict=True)
+            self.nets.append(net)
+        self.variant = variant
         self.np, self.torch, self.feats = np, torch, model.feats
 
     def __call__(self, rows):
         x = self.np.asarray(rows, dtype=self.np.float32)
-        features = self.feats(x[:, :3], x[:, 3:])
+        features = self.torch.from_numpy(self.feats(x[:, :3], x[:, 3:]))[None]
         with self.torch.inference_mode():
-            p = self.net(self.torch.from_numpy(features)[None]).sigmoid().item()
+            p = sum(net(features).sigmoid().item() for net in self.nets) / len(self.nets)
         if not math.isfinite(p):
             raise SensorError('non-finite checkpoint output')
         return p
@@ -108,8 +125,8 @@ def _open_port(port, baudrate):
 
 class WiredIMU:
     """Single-consumer context manager. The reader keeps running during dialogue."""
-    def __init__(self, port, *, baudrate=115200, detector_dir=DETECTOR):
-        self.port, self.baudrate, self.detector_dir = port, baudrate, detector_dir
+    def __init__(self, port, *, baudrate=115200, detector_dir=DETECTOR, model='ensemble'):
+        self.port, self.baudrate, self.detector_dir, self.model = port, baudrate, detector_dir, model
         self.cv = threading.Condition()
         self.stop = threading.Event()
         self.thread = None
@@ -124,7 +141,7 @@ class WiredIMU:
     def __enter__(self):
         if self.thread is not None:
             raise RuntimeError('use a new WiredIMU context')
-        self.stream = WindowStream(Checkpoint(self.detector_dir))
+        self.stream = WindowStream(Checkpoint(self.detector_dir, self.model))
         self.serial = self._open_transport()
         try:
             self.serial.reset_input_buffer()
@@ -247,9 +264,10 @@ def main():
     ap.add_argument('--port', required=True)
     ap.add_argument('--baudrate', type=int, default=115200)
     ap.add_argument('--detector-dir', type=Path, default=DETECTOR)
+    ap.add_argument('--model', choices=sorted(VARIANTS), default='ensemble')
     ap.add_argument('--observe', action='store_true', help='read one live observation without waiting for a candidate')
     args = ap.parse_args()
-    with WiredIMU(args.port, baudrate=args.baudrate, detector_dir=args.detector_dir) as sensor:
+    with WiredIMU(args.port, baudrate=args.baudrate, detector_dir=args.detector_dir, model=args.model) as sensor:
         if not args.observe:
             print(f'fall_candidate p={sensor.wait_candidate():.6f}', flush=True)
         print(sensor.snapshot())

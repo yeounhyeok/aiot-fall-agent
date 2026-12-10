@@ -9,3 +9,4 @@ data/
 *.npz
 *.pt
 !weights/net_synth_v1.pt
+!weights/net_stage2_all_s?.pt
