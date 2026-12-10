@@ -21,16 +21,21 @@ python3 -m runtime live --ble-address "$UNO_BLE_ADDRESS" --asr-dir /models/whisp
 ## Nano 33 BLE (무선 착용 센서)
 
 UNO R4 WiFi 대신 Nano 33 BLE(BMI270)를 센서로 쓰는 경로입니다. 센서만 무선이며 음성은 BLE로 보내지 않습니다.
-**상태: 컴파일만 검증(arduino:mbed_nano 4.6.0, ArduinoBLE 2.1.0, BMI270_BMM150 1.2.4). 실기 미검증.**
+**상태: 컴파일(arduino:mbed_nano 4.6.0, ArduinoBLE 2.1.1, BMI270_BMM150 1.2.4)과 PC 시험(`runtime/test_fw_nano33.py`)까지만 검증. 보드 실기 미검증.**
 
-1. 업로드: `firmware/nano33_ble_imu/nano33_ble_imu.ino` (보드 `Arduino Nano 33 BLE`). 업로드 뒤 USB를 뽑고 보조배터리로 켭니다. 이름 `Fall-IMU`.
-2. 링크 점검(Jetson, torch 불필요): `python -m runtime.ble_imu scan` → `python -m runtime.ble_imu check <주소> --seconds 15`.
+1. 업로드: `firmware/nano33_ble_imu/` (`nano33_ble_imu.ino` + `fall_batch.h`, 보드 `Arduino Nano 33 BLE`). 업로드 뒤 USB를 뽑고 보조배터리로 켭니다. 이름 `Fall-IMU-N33`(수신부는 `Fall-IMU`로 시작하는 이름을 찾습니다).
+2. 링크 점검(Jetson, torch 불필요): `python -m runtime.ble_imu scan` → `python -m runtime.ble_imu check <주소> --seconds 60`. 팀원의 `fall_ble_check.py`도 같은 디코더와 창 규칙을 쓰므로 그대로 쓸 수 있습니다.
    - 합격 기준: 약 100 Hz, `seq_gaps=0`, 간격 8~12 ms 이탈 0. 아니면 런타임이 3초 창을 계속 리셋합니다.
-   - 정지 상태 평균 가속도가 유선 기준(왼쪽 골반, USB 아래: x≈+1.0 g)과 같은 방향인지 확인합니다. 축이 다르면 모델이 기울기를 잘못 봅니다.
+   - 정지 상태 평균 가속도 크기가 약 1 g인지 봅니다. 모델 입력은 ‖a‖, ‖ω‖, 창 시작 대비 기울기 각도라서 축의 순서·부호는 판정에 영향이 없습니다(유선 기준 방향 x≈+1.0 g와 다르더라도 무방).
+   - 시리얼을 열어 두면 2초마다 `STAT produced= notif= K= ringFull= missed= backlogDrops=`가 나옵니다. `missed`/`ringFull`/`backlogDrops`가 0이 아니면 그만큼 seq 틈이 생긴 것입니다.
 3. 실행: 기존 `BluetoothIMU` 경로 그대로(`runtime/__main__.py`).
 
-설계 요점
+설계 요점 (채취부는 팀원 스케치, 전송부는 이 저장소의 배치 방식을 합친 것)
+- 채취: 별도 스레드가 BMI270 data-ready(accel·gyro 모두 새 값)일 때만 읽고, 같은 읽기에서 SENSORTIME(24비트, 39.0625 µs/LSB)을 받습니다. 센서가 만들었는데 못 읽은 표본은 `seq`를 건너뛰어 남깁니다(메우지 않음). `us`는 SENSORTIME을 풀어 쓴 실제 센서 시간입니다.
+- 전송: 알림 하나에 표본 K개(1~5). 수신부가 K를 협상합니다(길이가 잘리면 줄임, 실패하면 오류). 100 Hz에 알림은 초당 20~100개입니다. K=1은 기존 20바이트 형식과 같습니다. 배치는 연속 seq 표본만 담고, 틈 앞의 표본은 버립니다(수신부가 거기서 창을 리셋하므로 손실 없음).
 - 샘플은 MPU6050 스케일(가속도 2048 LSB/g, 자이로 16.4 LSB/dps)로 보내 수신부와 CNN을 바꾸지 않습니다.
-- 라이브러리 기본 ±4 g는 실측 낙상 최대 5.3 g를 자르므로, 펌웨어가 ACC_RANGE를 ±16 g로 바꾸고 읽어서 확인합니다(실패 시 LED 빠른 점멸).
-- 100 Hz를 20바이트 알림(기본 MTU 23)으로 보내면 연결 간격 10 ms 이하가 필요합니다. 펌웨어는 MTU를 77로 올리고, 수신부가 알림당 샘플 수 K(1~5)를 협상합니다(길이가 잘리면 줄임, 실패하면 오류). K=1은 기존 20바이트 형식과 같습니다.
-- 알림 헤더의 seq/시각으로 누락·지연을 수신부가 감지해 창을 리셋합니다.
+- 라이브러리 기본 ±4 g는 실측 낙상 최대 5.3 g를 자르므로, 펌웨어가 ACC_RANGE를 ±16 g로 바꾸고 읽어서 확인합니다(실패 시 LED 3회 점멸). 오류 점멸: 2회 IMU 초기화, 3회 가속도 범위, 4회 BLE 초기화.
+- 밀림 정책: 대기 표본이 48개(0.48초)를 넘으면 오래된 것을 버려 틈으로 남깁니다. 링 버퍼(128)가 차면 그 표본을 버립니다. 어느 쪽도 수신부의 창 리셋으로 드러납니다.
+- BLE 구독이 없고 USB 시리얼이 열려 있으면 `IMU1` 프레임을 USB로 냅니다(`--port` 백업).
+
+PC에서 확인한 것: 포장·스케일·포화가 수신부 디코더와 일치(최대 오차 0.001 g, 0.5 dps 미만), 놓친 표본 계산, 배치 조립(틈 처리, 링 감김, 가득 참, K 범위), 두 스레드 스트레스(30만 표본, 순서·내용 무결). 보드에서만 확인되는 것: BLE 지속 처리율과 K 협상 결과, ±16 g 레지스터 쓰기가 라이브러리 설정과 충돌하지 않는지, SENSORTIME 해석(놓친 표본 감지와 `us`가 여기에 의존), ARM에서의 스레드 간 메모리 순서(PC 시험은 x86이라 이를 검증하지 못함).
