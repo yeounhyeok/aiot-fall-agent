@@ -305,3 +305,77 @@ class PhoneDialogue(LocalDialogue):
         if len(data) != frames * 2:
             raise DialogueError('incomplete microphone capture')
         return data
+
+
+def peak(pcm):
+    import array
+    a = array.array('h'); a.frombytes(pcm)
+    return max((abs(x) for x in a), default=0)
+
+
+def run_check(io, seconds=3, log=print):
+    """Phone-only I/O check, no sensor/ASR/model: beep, every clip in the pack, then one recording per prompt.
+
+    Returns {'ok': bool, 'steps': [...]}. Digital silence fails the recording step; a quiet room is not an error
+    (the operator is asked to speak or play a sound while it records).
+    """
+    from device_audio import play
+    steps = []
+
+    def step(name, fn):
+        t = time.time()
+        try:
+            extra = fn() or {}
+            steps.append({'step': name, 'ok': True, 'seconds': round(time.time() - t, 2), **extra})
+        except DialogueError as exc:
+            steps.append({'step': name, 'ok': False, 'seconds': round(time.time() - t, 2), 'error': str(exc)})
+        log(' '.join(f'{k}={v}' for k, v in steps[-1].items()))
+        return steps[-1]['ok']
+
+    io._wait_phone(io.connect_timeout)
+    log('phone connected')
+    step('beep', lambda: io.bridge.request('beep', wait=io.slack) and None)
+    for clip in play.CLIPS:
+        step('play:' + clip, lambda c=clip: io.say(c))
+    log(f'recording {seconds} s: speak now')
+
+    def record():
+        pcm = io._capture(RATE * seconds)
+        level, top = rms(pcm), peak(pcm)
+        if top == 0:
+            raise DialogueError('phone microphone returned digital silence')
+        return {'rms': round(level), 'peak': top}
+    step('record', record)
+    return {'ok': all(x['ok'] for x in steps), 'steps': steps}
+
+
+def main(argv=None):
+    import argparse
+    p = argparse.ArgumentParser(description='Check the phone browser as speaker+microphone (no sensor, no models)')
+    p.add_argument('--pack', type=Path, default=Path(__file__).resolve().parents[1] / 'device_audio' / 'wav')
+    p.add_argument('--bind', default='auto', help="address to serve on ('auto' = tailnet IPv4); wildcard is refused")
+    p.add_argument('--port', type=int, default=8790)
+    p.add_argument('--public-url', help='HTTPS origin of the reverse proxy, for the printed link')
+    p.add_argument('--wait', type=int, default=300, help='seconds to wait for the phone')
+    p.add_argument('--seconds', type=int, default=3, help='length of the recording step')
+    args = p.parse_args(argv)
+    try:
+        io = PhoneDialogue(pack=args.pack, asr_dir='.', endpoint='http://127.0.0.1:0', bind=args.bind, port=args.port,
+                           public_url=args.public_url, connect_timeout=args.wait)
+        io.start()
+    except (ValueError, OSError, DialogueError) as exc:
+        p.error(f'phone server: {exc}')
+    try:
+        print(f'phone link (open on the phone, tap start): {io.url()}', flush=True)
+        result = run_check(io, args.seconds, log=lambda m: print(m, flush=True))
+        print('RESULT', 'OK' if result['ok'] else 'FAILED', flush=True)
+        return 0 if result['ok'] else 1
+    except DialogueError as exc:
+        print('RESULT FAILED', exc, flush=True)
+        return 1
+    finally:
+        io.close()
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

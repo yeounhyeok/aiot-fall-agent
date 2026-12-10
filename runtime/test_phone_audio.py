@@ -255,5 +255,34 @@ class CheckAndFlowTests(PhoneBase):
         notify.assert_called_once_with(alert)   # speaker and webhook are independent
 
 
+class RunCheckTests(PhoneBase):
+    def run_it(self, script):
+        ph = self.phone(script)
+        logs = []
+        return ph, pa.run_check(self.io, seconds=1, log=logs.append), logs
+
+    def test_all_steps_run_in_order(self):
+        ph, res, logs = self.run_it({'beep': lambda ph, c: ph.done(c), 'play': lambda ph, c: ph.done(c),
+                                     'record': lambda ph, c: ph.audio(c, tone(c['frames']))})
+        self.assertTrue(res['ok'], res)
+        self.assertEqual([c['kind'] for c in ph.seen], ['beep'] + ['play'] * len(play.CLIPS) + ['record'])
+        rec = res['steps'][-1]
+        self.assertEqual((rec['step'], rec['rms'], rec['peak']), ('record', 3000, 3000))
+
+    def test_silence_and_phone_errors_fail_the_check(self):
+        _, res, _ = self.run_it({'beep': lambda ph, c: ph.done(c), 'play': lambda ph, c: ph.done(c),
+                                 'record': lambda ph, c: ph.audio(c, bytes(c['frames'] * 2))})
+        self.assertFalse(res['ok']); self.assertIn('silence', res['steps'][-1]['error'])
+
+    def test_a_failing_step_does_not_hide_later_steps(self):
+        def play_cmd(ph, c):
+            ph.done(c, 'EncodingError: cannot decode') if c['clip'] == 'offer_help' else ph.done(c)
+        _, res, _ = self.run_it({'beep': lambda ph, c: ph.done(c), 'play': play_cmd,
+                                 'record': lambda ph, c: ph.audio(c, tone(c['frames']))})
+        self.assertFalse(res['ok'])
+        self.assertEqual([x['step'] for x in res['steps'] if not x['ok']], ['play:offer_help'])
+        self.assertEqual(res['steps'][-1]['step'], 'record')
+
+
 if __name__ == '__main__':
     unittest.main()

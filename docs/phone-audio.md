@@ -24,6 +24,16 @@ python3 -m runtime live ... --phone-bind auto --phone-url https://<시연용 도
 - 시작 점검(`check`)이 신호음을 재생하고 짧게 녹음해 무음이 아닌지 확인합니다. 무음이면 시작하지 않고 실패합니다.
 - `--mic/--speaker`(Jetson ALSA)와는 함께 쓸 수 없습니다. 폰이 막히면 ALSA(USB 사운드카드) 경로로 되돌립니다.
 
+## 폰만 단독 점검 (센서·모델 없이)
+
+```
+python3 -m runtime.phone_audio --bind auto --public-url https://<도메인> --seconds 5
+```
+
+- 링크를 열고 시작을 누르면 신호음 → 안내 클립 전부 → 지정 초만큼 녹음 순서로 진행하고, 단계마다 성공 여부와 녹음 RMS/peak를 출력합니다.
+- 한 단계가 실패해도 뒤 단계는 계속 진행합니다. 녹음이 완전 무음이면 실패입니다. 조용한 방은 오류가 아니므로 말하거나 소리를 내 주세요.
+- 기본 음성 팩(`device_audio/wav`)이 없는 환경에서는 `--pack`으로 시험용 WAV 폴더를 지정합니다.
+
 ## 보안
 
 - 모든 `/api/*`는 `X-Token` 헤더 필요(상수시간 비교). 페이지(`/`)만 공개이며 토큰이 들어 있지 않습니다.
@@ -39,7 +49,7 @@ python3 -m runtime live ... --phone-bind auto --phone-url https://<시연용 도
 
 확인하지 못한 것
 - 실제 폰의 마이크·스피커(에코 제거, 블루투스 이어폰으로의 라우팅, 화면 꺼짐 시 동작). 화면 켜짐 유지는 Wake Lock으로 요청하지만 폰별 동작은 미확인.
-- Jetson에서의 실행, tailnet·NPM·DNS 경유. 시연 도메인 공개는 아직 하지 않았습니다.
+- Jetson에서의 실행. (arm에서 `phone_audio` 단독 점검 서버를 띄워 tailnet·NPM·Cloudflare 경유로 페이지 200, 토큰 없는 API 401, 서버 없을 때 502는 확인했습니다. 폰 접속과 마이크 녹음은 미확인.)
 - Whisper 인식 품질(폰 마이크·소음 환경).
 
 ## 시연 전 체크
@@ -48,3 +58,5 @@ python3 -m runtime live ... --phone-bind auto --phone-url https://<시연용 도
 2. NPM 프록시 호스트: 대상 Jetson tailnet IP:8790, HTTPS 인증서, 읽기 제한시간 ≥ 60초(long-poll 15초), WebSocket 불필요.
 3. 폰에서 링크를 열고 시작 → 신호음이 들리고 `check`가 통과하는지.
 4. 끝나면 프록시 호스트를 끄고 서버를 종료.
+
+미리 만들어 둔 공개 경로: `aiot.yeoun.org`(NPM 프록시 호스트 → tailnet 주소:8790, Cloudflare CNAME). 서버가 없으면 502입니다. 시연 호스트를 Jetson으로 옮길 때는 NPM의 upstream 주소만 바꿉니다.
