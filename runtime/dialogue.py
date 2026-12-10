@@ -235,6 +235,7 @@ class LocalDialogue:
             raise DialogueError('terminal decision on silence')
         return decision
 
-    def notify(self, decision):
+    def notify(self, decision, *, no_response=False):
         from notifications.discord_alert import notify_decision
-        return notify_decision(validate(decision))
+        extra = {'no_response': True} if no_response else {}  # ordinary help alerts keep the original call shape
+        return notify_decision(validate(decision), **extra)

@@ -23,6 +23,7 @@ class Replay:
                                '도와주세요.':('raise_alert','help_requested',None),
                                '괜찮아요.':('close_event','false_alarm',None)}[text]
         return dict(evidence=text,call=dict(name=name,arguments=dict(reason=reason)),next_prompt=route)
-    def notify(self, decision):
+    def notify(self, decision, *, no_response=False):
         self.sent += 1
+        self.no_response = no_response
         return 'simulated', None

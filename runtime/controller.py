@@ -2,6 +2,8 @@
 
 QUESTIONS = {'initial_check': '괜찮으세요? 지금 상태를 말씀해 주세요.', 'clarify_status': '잘 듣지 못했어요. 지금 괜찮으신가요?', 'offer_help': '도움이 필요하신가요?'}
 
+NO_RESPONSE = {'evidence': '무응답', 'call': {'name': 'raise_alert', 'arguments': {'reason': 'help_requested'}}, 'next_prompt': None}
+
 
 def route(decision, transcript):
     # Actions are allowlisted, never executable names supplied by a model.
@@ -18,14 +20,19 @@ def route(decision, transcript):
     return None
 
 
-def check_event(sensor, io, *, max_turns=4, log=print, alerts=False, trace=None):
-    """Return one outcome. An unresolved episode is never called a false alarm."""
+def check_event(sensor, io, *, max_turns=4, log=print, alerts=False, trace=None, silence_alert=True):
+    """Return one outcome. An unresolved episode is never called a false alarm.
+
+    silence_alert: if every reply of the episode is empty (nobody answered any of max_turns questions after a fall
+    candidate), escalate as 'no_response_alert' instead of 'unresolved'. Any spoken reply keeps the old behaviour.
+    """
     if not 1 <= max_turns <= 10:
         raise ValueError('max_turns outside 1..10')
-    question, history = 'initial_check', []
+    question, history, spoke = 'initial_check', [], False
     for turn in range(1, max_turns + 1):
         io.say(question)  # finish speaker playback before opening the microphone
         text = io.listen().strip()
+        spoke = spoke or bool(text)
         observation = sensor.snapshot()  # fresh after this reply, not the triggering window
         history.append({'sensor':observation,'device':QUESTIONS[question],'transcript':text})
         history = history[-2:]
@@ -59,16 +66,30 @@ def check_event(sensor, io, *, max_turns=4, log=print, alerts=False, trace=None)
             return action
         if action != 'repeat_last':
             question = action
+    if silence_alert and not spoke:
+        log('no response to any question: escalating')
+        try:
+            io.say('raise_alert')
+        finally:
+            if alerts:
+                try:
+                    status, _ = io.notify(NO_RESPONSE, no_response=True)
+                except (ValueError, RuntimeError, OSError):
+                    status = 'unconfirmed'
+                log('notification='+status)
+            else:
+                log('notification=disabled')
+        return 'no_response_alert'
     log('unresolved: turn limit reached; no close or external dispatch')
     return 'unresolved'
 
 
-def monitor(sensor, io, *, one=False, max_turns=4, alerts=False, log=print, trace=None):
+def monitor(sensor, io, *, one=False, max_turns=4, alerts=False, log=print, trace=None, silence_alert=True):
     while True:
         log('monitoring')
         sensor.wait_candidate()
         log('fall_candidate')
-        result = check_event(sensor,io,max_turns=max_turns,alerts=alerts,log=log,trace=trace)
+        result = check_event(sensor,io,max_turns=max_turns,alerts=alerts,log=log,trace=trace,silence_alert=silence_alert)
         sensor.rearm()  # do not open a second episode for the same sustained score
         log('rearmed after '+result)
         if one:

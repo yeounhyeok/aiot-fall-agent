@@ -26,3 +26,12 @@ After `say(clip_id)` succeeds, record the **actual spoken question text**, senso
 ## Verification scope
 
 Physical microphone/speaker playback, wired sensing and live GGUF inference together on the target Jetson have not been verified. The adapter does not automatically download models.
+
+## 무응답 정책 (no_response_alert)
+
+낙상 후보 뒤 확인 질문(`--max-turns`, 기본 4회)에 **한 번도 말소리가 없으면**(모든 응답이 빈 문자열) `unresolved`로 끝내지 않고 `no_response_alert`로 처리합니다. 스피커로 도움 요청 안내를 재생하고, `--discord`가 켜져 있으면 "응답이 없습니다" 문구의 알림을 한 번 보냅니다(문구는 도움 요청 알림과 다릅니다). 낙상 후 의식이 없거나 말을 못 하는 경우를 놓치지 않기 위한 정책입니다.
+
+- 한 번이라도 말소리가 있었다면(예: 웅얼거림) 기존대로 `unresolved`이고 알림은 가지 않습니다.
+- 말은 없지만 괜찮은 사람(예: 폰을 보지 못함)에게도 알림이 갈 수 있습니다. 오경보 쪽으로 기울인 선택입니다. 센서의 회복 여부는 이 판단에 쓰지 않습니다.
+- 끄려면 `--no-silence-alert`. 실행 기록의 `meta`에 `silence_alert` 값이 남습니다.
+- 모델이 빈 발화에 대해 `raise_alert`를 내는 경우(환각)는 기존 `decide()` 검사가 그대로 막습니다(`terminal decision on silence`). 이 정책은 모델 판정이 아니라 컨트롤러가 직접 결정합니다.

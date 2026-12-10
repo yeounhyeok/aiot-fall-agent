@@ -25,6 +25,7 @@ def main():
     live.add_argument('--max-turns',type=int,choices=range(1,11),default=4)
     live.add_argument('--log-dir', type=Path, default=DEFAULT_ROOT, help='run logs: raw samples, window scores, events (default logs/)')
     live.add_argument('--no-log', action='store_true', help='do not record this run')
+    live.add_argument('--no-silence-alert',action='store_true',help='do not escalate when no question gets any spoken reply')
     live.add_argument('--once',action='store_true'); live.add_argument('--discord',action='store_true',help='explicitly allow a real alert')
     args = p.parse_args()
     if args.mode == 'replay':
@@ -55,7 +56,7 @@ def main():
     runlog = None if args.no_log else RunLog(args.log_dir)
     log, trace = print, None
     if runlog:
-        runlog.meta(alerts_enabled=bool(args.discord), max_turns=args.max_turns, endpoint=args.endpoint)
+        runlog.meta(alerts_enabled=bool(args.discord), max_turns=args.max_turns, endpoint=args.endpoint, silence_alert=not args.no_silence_alert)
         print(f'run log: {runlog.path}', flush=True)
         def log(msg):
             print(msg, flush=True)
@@ -69,7 +70,7 @@ def main():
         else:
             imu = WiredIMU(port=args.port, log=runlog)
         with imu as sensor:
-            return monitor(sensor,io,one=args.once,max_turns=args.max_turns,alerts=args.discord,log=log,trace=trace)
+            return monitor(sensor,io,one=args.once,max_turns=args.max_turns,alerts=args.discord,log=log,trace=trace,silence_alert=not args.no_silence_alert)
     except BaseException as exc:
         error = repr(exc)
         raise

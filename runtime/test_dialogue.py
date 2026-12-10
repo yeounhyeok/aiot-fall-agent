@@ -65,6 +65,11 @@ class LocalDialogueTests(unittest.TestCase):
             self.assertEqual(self.adapter.transcribe_pcm(bytes(32000)), '')
             load.assert_not_called()
 
+    def test_notify_passes_no_response_flag_only_when_set(self):
+        with patch('notifications.discord_alert.notify_decision', return_value=('ignored', None)) as notifier:
+            self.adapter.notify(self.alert, no_response=True)
+            notifier.assert_called_once_with(self.alert, no_response=True)
+
     def test_notify_delegation_without_network(self):
         with patch('notifications.discord_alert.notify_decision', return_value=('ignored', None)) as notifier:
             self.assertEqual(self.adapter.notify(self.alert), ('ignored', None))
