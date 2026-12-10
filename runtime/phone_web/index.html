@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>낙상 에이전트 · 폰 음성</title>
+<style>
+  body{font-family:system-ui,sans-serif;margin:0;padding:24px;background:#10151c;color:#e8edf3;text-align:center}
+  h1{font-size:1.15rem;margin:8px 0 18px}
+  button{font-size:1.2rem;padding:16px 28px;border:0;border-radius:12px;background:#2f7de1;color:#fff;width:100%;max-width:340px}
+  button:disabled{background:#3a4452}
+  #state{margin:22px 0 6px;font-size:1.3rem;min-height:1.6em}
+  #sub{color:#93a1b3;min-height:3em;font-size:.95rem}
+  #bar{height:10px;background:#222b37;border-radius:5px;max-width:340px;margin:14px auto;overflow:hidden}
+  #lvl{height:100%;width:0;background:#3fb97a;transition:width .08s}
+  .dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#c0392b;margin-right:6px}
+  .dot.on{background:#3fb97a}
+</style>
+</head>
+<body>
+<h1>낙상 에이전트 · 폰 음성 연결</h1>
+<button id="go">시작 (마이크 허용)</button>
+<div id="state"><span class="dot" id="dot"></span><span id="st">대기</span></div>
+<div id="bar"><div id="lvl"></div></div>
+<div id="sub">시연 중에는 화면을 켜 두고 이 탭을 앞에 두세요. 소리는 미디어 볼륨으로 나옵니다.</div>
+<script>
+'use strict';
+const q = new URLSearchParams(location.search);
+const TOKEN = q.get('t') || sessionStorage.getItem('t') || '';
+if (q.get('t')) { sessionStorage.setItem('t', TOKEN); history.replaceState(null, '', location.pathname); }
+const H = { 'X-Token': TOKEN };
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let ctx = null, running = false, wake = null;
+
+function setState(text, sub, on) {
+  $('st').textContent = text;
+  if (sub !== undefined) $('sub').textContent = sub;
+  if (on !== undefined) $('dot').className = 'dot' + (on ? ' on' : '');
+}
+function level(f32) {
+  let s = 0; for (let i = 0; i < f32.length; i++) s += f32[i] * f32[i];
+  $('lvl').style.width = Math.min(100, Math.sqrt(s / f32.length) * 400) + '%';
+}
+
+// Mean over each 1/16 kHz output slot (box filter), result exactly `frames` samples of int16.
+function toPcm16k(f32, sr, frames) {
+  const ratio = sr / 16000, out = new Int16Array(frames);
+  for (let i = 0; i < frames; i++) {
+    const a = i * ratio, b = Math.min((i + 1) * ratio, f32.length);
+    let s = 0, n = 0;
+    for (let j = Math.floor(a); j < Math.ceil(b); j++) {
+      const w = Math.min(j + 1, b) - Math.max(j, a);
+      if (w > 0) { s += f32[j] * w; n += w; }
+    }
+    const v = n ? s / n : 0;
+    out[i] = Math.round(Math.max(-1, Math.min(1, v)) * 32767);
+  }
+  return out;
+}
+window.toPcm16k = toPcm16k;
+
+const WORKLET = `class Cap extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice(0));return true}}registerProcessor('cap',Cap)`;
+
+async function report(id, error) {
+  await fetch('/api/done?id=' + id, { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' },
+                                      body: JSON.stringify(error ? { error } : {}) });
+}
+
+async function playClip(cmd) {
+  setState('안내 재생 중', '', true);
+  const r = await fetch(cmd.url || ('/api/clip/' + cmd.clip), { headers: H });
+  if (!r.ok) throw new Error('clip ' + r.status);
+  const buf = await ctx.decodeAudioData(await r.arrayBuffer());
+  const src = ctx.createBufferSource();
+  src.buffer = buf; src.connect(ctx.destination);
+  await new Promise(res => { src.onended = res; src.start(); });
+  await report(cmd.id);
+}
+
+async function beep(cmd) {
+  setState('신호음 시험', '소리가 들리는지 확인하세요.', true);
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.frequency.value = 880; g.gain.value = 0.3; o.connect(g); g.connect(ctx.destination);
+  await new Promise(res => { o.onended = res; o.start(); o.stop(ctx.currentTime + 0.35); });
+  await report(cmd.id);
+}
+
+async function record(cmd) {
+  const seconds = cmd.frames / cmd.rate, need = Math.ceil(seconds * ctx.sampleRate);
+  setState('듣는 중… 말씀하세요', '', true);
+  // The microphone is opened only while recording: keeping it open makes some phones route playback to the earpiece.
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  const src = ctx.createMediaStreamSource(stream), node = new AudioWorkletNode(ctx, 'cap'), mute = ctx.createGain();
+  mute.gain.value = 0; src.connect(node); node.connect(mute); mute.connect(ctx.destination);
+  const chunks = []; let got = 0;
+  try {
+    await Promise.race([
+      new Promise(res => { node.port.onmessage = e => { chunks.push(e.data); got += e.data.length; level(e.data); if (got >= need) res(); }; }),
+      sleep((seconds + 5) * 1000).then(() => { throw new Error('mic timeout'); }),
+    ]);
+  } finally {
+    node.port.onmessage = null; src.disconnect(); node.disconnect(); mute.disconnect();
+    stream.getTracks().forEach(t => t.stop());
+    $('lvl').style.width = '0';
+  }
+  const all = new Float32Array(got); let p = 0;
+  for (const c of chunks) { all.set(c, p); p += c.length; }
+  setState('전송 중', '', true);
+  const pcm = toPcm16k(all.subarray(0, need), ctx.sampleRate, cmd.frames);
+  const r = await fetch('/api/audio?id=' + cmd.id, { method: 'POST', headers: { ...H, 'Content-Type': 'application/octet-stream' }, body: pcm.buffer });
+  if (!r.ok) throw new Error('upload ' + r.status);
+}
+
+async function loop() {
+  while (running) {
+    let cmd;
+    try {
+      const r = await fetch('/api/poll', { headers: H });
+      if (r.status === 401) { setState('인증 실패', '주소의 t= 값이 틀렸습니다. 콘솔에 출력된 링크로 다시 여세요.', false); running = false; return; }
+      cmd = await r.json();
+      if (!$('dot').classList.contains('on')) setState('연결됨', '', true);
+    } catch (e) {
+      setState('서버 연결 끊김', '다시 연결하는 중…', false); await sleep(1000); continue;
+    }
+    if (cmd.kind === 'idle') { setState('연결됨 · 대기 중', '', true); continue; }
+    try {
+      if (ctx.state !== 'running') await ctx.resume();
+      if (cmd.kind === 'play') await playClip(cmd);
+      else if (cmd.kind === 'beep') await beep(cmd);
+      else if (cmd.kind === 'record') await record(cmd);
+    } catch (e) {
+      setState('오류', String(e && e.message || e), true);
+      try { await report(cmd.id, String(e && e.name || 'error') + ': ' + String(e && e.message || '')); } catch (_) {}
+    }
+    setState('연결됨 · 대기 중', '', true);
+  }
+}
+
+async function keepAwake() {
+  try { if ('wakeLock' in navigator) wake = await navigator.wakeLock.request('screen'); } catch (_) {}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && running) keepAwake(); });
+
+$('go').onclick = async () => {
+  if (!TOKEN) { setState('링크 오류', '콘솔에 출력된 전체 링크(?t=…)로 여세요.', false); return; }
+  $('go').disabled = true;
+  try {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    await ctx.resume();
+    await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' })));
+    // Ask for microphone permission once now (user gesture), then release it until a recording is requested.
+    (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach(t => t.stop());
+  } catch (e) {
+    setState('시작 실패', String(e && e.message || e) + ' · HTTPS 주소인지, 마이크 권한을 허용했는지 확인하세요.', false);
+    $('go').disabled = false; return;
+  }
+  await keepAwake();
+  running = true; setState('연결 중', '', false); loop();
+};
+</script>
+</body>
+</html>

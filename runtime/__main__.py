@@ -18,6 +18,10 @@ def main():
     live.add_argument('--pack', type=Path, default=Path(__file__).resolve().parents[1]/'device_audio'/'wav')
     live.add_argument('--endpoint', default='http://127.0.0.1:8080')
     live.add_argument('--mic'); live.add_argument('--speaker')
+    live.add_argument('--phone-bind', metavar='ADDR', help="use a phone browser as speaker+microphone: serve on this address ('auto' = this host's tailnet IPv4); excludes --mic/--speaker")
+    live.add_argument('--phone-port', type=int, default=8790)
+    live.add_argument('--phone-url', help='public HTTPS origin of the reverse proxy in front of the phone server (for the printed link)')
+    live.add_argument('--phone-wait', type=int, default=180, help='seconds to wait for the phone at startup')
     live.add_argument('--max-turns',type=int,choices=range(1,11),default=4)
     live.add_argument('--log-dir', type=Path, default=DEFAULT_ROOT, help='run logs: raw samples, window scores, events (default logs/)')
     live.add_argument('--no-log', action='store_true', help='do not record this run')
@@ -28,9 +32,26 @@ def main():
         sim = Replay(args.scenario)
         return monitor(sim,sim,one=True,alerts=True)
     from .imu import WiredIMU
-    from .dialogue import LocalDialogue
-    io = LocalDialogue(pack=args.pack, asr_dir=args.asr_dir, endpoint=args.endpoint, mic=args.mic, speaker=args.speaker)
-    io.check()
+    if args.phone_bind:
+        if args.mic or args.speaker:
+            p.error('--phone-bind replaces --mic/--speaker')
+        from .phone_audio import PhoneDialogue
+        try:
+            io = PhoneDialogue(pack=args.pack, asr_dir=args.asr_dir, endpoint=args.endpoint, bind=args.phone_bind,
+                               port=args.phone_port, public_url=args.phone_url, connect_timeout=args.phone_wait)
+            io.start()
+        except (ValueError, OSError, RuntimeError) as exc:
+            p.error(f'phone server: {exc}')
+        # The link carries the run token: console only, never the run log.
+        print(f'phone link (open on the phone, tap start): {io.url()}', flush=True)
+    else:
+        from .dialogue import LocalDialogue
+        io = LocalDialogue(pack=args.pack, asr_dir=args.asr_dir, endpoint=args.endpoint, mic=args.mic, speaker=args.speaker)
+    try:
+        io.check()
+    except BaseException:
+        getattr(io, 'close', lambda: None)()
+        raise
     runlog = None if args.no_log else RunLog(args.log_dir)
     log, trace = print, None
     if runlog:
@@ -55,6 +76,7 @@ def main():
     finally:
         if runlog:
             runlog.close(error=error)
+        getattr(io, 'close', lambda: None)()
 
 
 if __name__ == '__main__':
