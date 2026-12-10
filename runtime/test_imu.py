@@ -1,4 +1,7 @@
 """Hardware-free wire, streaming, controller-interface and frozen checkpoint tests."""
+import csv
+import io
+import json
 import os
 from pathlib import Path
 import struct
@@ -9,6 +12,9 @@ from unittest.mock import patch
 
 import numpy as np
 from runtime import imu
+from runtime.controller import monitor
+from runtime.replay import Replay
+from runtime.runlog import RunLog, summarize
 
 FIXTURES = Path(__file__).resolve().parents[1] / 'tests/fixtures/imu'
 DETECTOR = Path(os.environ.get('FALL_DETECTOR_DIR', imu.DETECTOR))
@@ -211,6 +217,95 @@ class EnsembleCheckpointTests(unittest.TestCase):
             w.write_bytes(w.read_bytes() + b'x')
             with self.assertRaisesRegex(ValueError, 'SHA-256'):
                 imu.Checkpoint(Path(d))
+
+
+class RunLogTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def events(self, log):
+        return [json.loads(l) for l in (log.path / 'events.jsonl').read_text(encoding='utf-8').splitlines()]
+
+    def test_live_run_records_samples_scores_and_anomalies(self):
+        master, slave = os.openpty()
+        self.addCleanup(os.close, slave)
+        self.addCleanup(os.close, master)
+        log = RunLog(self.tmp.name)
+        topple = archive('topple')[:340]
+        sent = []  # (seq, axes) of every valid frame the fake device emits
+        done = threading.Event()
+        self.addCleanup(done.set)
+        def device():
+            seq = 0
+            def put(row):
+                nonlocal seq
+                os.write(master, wire(seq, row)); sent.append((seq, row)); seq += 1; time.sleep(0.004)
+            for _ in range(5): put(REST)
+            os.write(master, b'IMU1,garbage\r\n')   # corrupt line: logged, stream reset, not fatal
+            for _ in range(5): put(REST)
+            seq += 2                                   # two lost samples: sequence gap
+            for row in topple: put(row)
+            while len(sent) < 600 and not done.is_set(): put(REST)
+        with imu.WiredIMU(os.ttyname(slave), detector_dir=DETECTOR, log=log) as sensor:
+            writer = threading.Thread(target=device, daemon=True)
+            writer.start()
+            self.assertGreater(sensor.wait_candidate(), 0.5)
+            sensor.snapshot(); sensor.rearm()
+            done.set(); writer.join(2)
+            total = sensor.total
+        log.close()
+        ev = self.events(log)
+        kinds = [e['kind'] for e in ev]
+        self.assertEqual((kinds[0], kinds[-1]), ('start', 'end'))
+        self.assertEqual(kinds.count('parse_error'), 1)
+        self.assertEqual([e['reason'] for e in ev if e['kind'] == 'stream_reset'], ['parse_error', 'discontinuity'])
+        self.assertEqual(next(e for e in ev if e['kind'] == 'stream_reset' and e['reason'] == 'discontinuity')['had_rows'], 5)
+        windows = [e for e in ev if e['kind'] == 'window']
+        self.assertGreaterEqual(len(windows), 2)
+        self.assertTrue(all(len(w['members']) == 5 for w in windows))
+        self.assertAlmostEqual(windows[0]['p'], sum(windows[0]['members']) / 5, places=5)
+        for k in ('candidate', 'candidate_taken', 'snapshot', 'rearm', 'transport_open', 'sensor_stop'):
+            self.assertIn(k, kinds, k)
+        with (log.path / 'raw.csv').open(newline='') as f:
+            rows = list(csv.reader(f))
+        self.assertEqual(rows[0], ['t', 'seq', 'us', 'ax', 'ay', 'az', 'gx', 'gy', 'gz'])
+        got = rows[1:]
+        self.assertEqual(len(got), total)                      # every accepted frame is on disk
+        by_seq = dict(sent)
+        for r in got[:50] + got[-50:]:                         # sensor counts are recovered exactly
+            scale = np.array([2048]*3 + [16.4]*3)
+            want = np.asarray(by_seq[int(r[1])]) * scale
+            have = np.asarray([float(v) for v in r[3:]]) * scale
+            self.assertTrue(np.allclose(np.rint(want), np.rint(have)), r)
+        meta = json.loads((log.path / 'meta.json').read_text(encoding='utf-8'))
+        self.assertEqual((meta['model'], meta['members'], meta['samples']), ('ensemble', 5, total))
+        self.assertEqual(set(meta['weights']), set(imu.ENSEMBLE))
+
+    def test_logging_failure_never_breaks_detection(self):
+        log = RunLog(self.tmp.name)
+        log._raw.close(); log._events.close()      # simulate a dead disk / closed handle
+        with patch('sys.stderr', new_callable=io.StringIO):
+            log.raw(1.0, 0, 0, REST); log.event('x'); log.window(1.0, 0, 0, 0.5, [0.5])
+        self.assertTrue(log.dead)
+
+    def test_controller_trace_records_dialogue(self):
+        seen = []
+        rp = Replay('help')
+        monitor(rp, rp, one=True, alerts=True, log=lambda _: None, trace=lambda kind, **d: seen.append((kind, d)))
+        turns = [d for k, d in seen if k == 'dialogue_turn']
+        self.assertTrue(turns)
+        self.assertTrue(all({'turn', 'transcript', 'observation', 'route'} <= set(d) for d in turns))
+        self.assertEqual(turns[-1]['route'], 'raise_alert')
+
+    def test_summarize(self):
+        log = RunLog(self.tmp.name)
+        log.raw(1.0, 0, 0, REST); log.window(1.0, 0, 0, 0.01, [0.01])
+        log.close()
+        with patch('sys.stdout', new_callable=io.StringIO) as out:
+            summarize(log.path)
+        self.assertIn('samples=1', out.getvalue())
 
 
 if __name__ == '__main__':

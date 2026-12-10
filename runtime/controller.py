@@ -18,7 +18,7 @@ def route(decision, transcript):
     return None
 
 
-def check_event(sensor, io, *, max_turns=4, log=print, alerts=False):
+def check_event(sensor, io, *, max_turns=4, log=print, alerts=False, trace=None):
     """Return one outcome. An unresolved episode is never called a false alarm."""
     if not 1 <= max_turns <= 10:
         raise ValueError('max_turns outside 1..10')
@@ -37,6 +37,9 @@ def check_event(sensor, io, *, max_turns=4, log=print, alerts=False):
                 log('policy_unavailable')
         action = route(decision,text) or 'clarify_status'
         log(f'turn={turn} route={action}')
+        if trace:
+            trace('dialogue_turn', turn=turn, question=question, device=QUESTIONS[question], transcript=text, observation=observation,
+                  decision=decision, route=action)
         if action == 'raise_alert':
             # Speaker and webhook are independent. Failed playback must not suppress the alert.
             try:
@@ -60,12 +63,12 @@ def check_event(sensor, io, *, max_turns=4, log=print, alerts=False):
     return 'unresolved'
 
 
-def monitor(sensor, io, *, one=False, max_turns=4, alerts=False, log=print):
+def monitor(sensor, io, *, one=False, max_turns=4, alerts=False, log=print, trace=None):
     while True:
         log('monitoring')
         sensor.wait_candidate()
         log('fall_candidate')
-        result = check_event(sensor,io,max_turns=max_turns,alerts=alerts,log=log)
+        result = check_event(sensor,io,max_turns=max_turns,alerts=alerts,log=log,trace=trace)
         sensor.rearm()  # do not open a second episode for the same sustained score
         log('rearmed after '+result)
         if one:

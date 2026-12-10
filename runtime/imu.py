@@ -11,6 +11,8 @@ import struct
 import threading
 import time
 
+from .runlog import NULL, RunLog, DEFAULT_ROOT
+
 
 DETECTOR = Path(__file__).resolve().parents[1] / 'detector'
 SHA256 = '65e192e9b62cbd7458219029458fe7a2eb9811232def307d637bbe7402c592e4'
@@ -81,7 +83,9 @@ class Checkpoint:
         x = self.np.asarray(rows, dtype=self.np.float32)
         features = self.torch.from_numpy(self.feats(x[:, :3], x[:, 3:]))[None]
         with self.torch.inference_mode():
-            p = sum(net(features).sigmoid().item() for net in self.nets) / len(self.nets)
+            members = [net(features).sigmoid().item() for net in self.nets]
+        self.members = members  # last call's per-net probabilities, for the run log
+        p = sum(members) / len(members)
         if not math.isfinite(p):
             raise SensorError('non-finite checkpoint output')
         return p
@@ -89,11 +93,15 @@ class Checkpoint:
 
 class WindowStream:
     """Single writer. Never pad, bridge a loss, or infer from host arrival rate."""
-    def __init__(self, score):
+    def __init__(self, score, on_reset=None):
         self.score = score
+        self.on_reset = on_reset
+        self.rows = ()
         self.reset()
 
-    def reset(self):
+    def reset(self, reason=None, **info):
+        if reason and self.on_reset:
+            self.on_reset(reason, dict(info, had_rows=len(self.rows)))
         self.rows = deque(maxlen=WINDOW)
         self.ticks = deque(maxlen=WINDOW)
         self.prev = None
@@ -104,7 +112,7 @@ class WindowStream:
         if self.prev is not None:
             old_seq, old_us = self.prev
             if seq != ((old_seq + 1) & U32) or not 8000 <= ((us - old_us) & U32) <= 12000:
-                self.reset()
+                self.reset('discontinuity', seq=seq, prev_seq=old_seq, dt_us=(us - old_us) & U32)
         self.prev = seq, us
         self.ticks.append(us)
         self.rows.append(axes)
@@ -112,7 +120,7 @@ class WindowStream:
         if self.count >= WINDOW and (self.count - WINDOW) % STRIDE == 0:
             elapsed = (us - self.ticks[0]) & U32
             if abs(elapsed - (WINDOW - 1) * 10000) > (WINDOW - 1) * 300:
-                self.reset()  # each interval looked plausible, but the rate drifted >3%
+                self.reset('rate_drift', elapsed_us=elapsed)  # each interval looked plausible, but the rate drifted >3%
                 return None
             return self.score(self.rows)
         return None
@@ -125,8 +133,9 @@ def _open_port(port, baudrate):
 
 class WiredIMU:
     """Single-consumer context manager. The reader keeps running during dialogue."""
-    def __init__(self, port, *, baudrate=115200, detector_dir=DETECTOR, model='ensemble'):
+    def __init__(self, port, *, baudrate=115200, detector_dir=DETECTOR, model='ensemble', log=None):
         self.port, self.baudrate, self.detector_dir, self.model = port, baudrate, detector_dir, model
+        self.runlog = NULL if log is None else log
         self.cv = threading.Condition()
         self.stop = threading.Event()
         self.thread = None
@@ -141,8 +150,13 @@ class WiredIMU:
     def __enter__(self):
         if self.thread is not None:
             raise RuntimeError('use a new WiredIMU context')
-        self.stream = WindowStream(Checkpoint(self.detector_dir, self.model))
+        score = Checkpoint(self.detector_dir, self.model)
+        self.stream = WindowStream(score, on_reset=lambda why, info: self.runlog.event('stream_reset', reason=why, **info))
+        self.runlog.meta(model=self.model, weights={rel: sha for rel, sha in VARIANTS[self.model].items()}, source=str(self.port),
+                         window=WINDOW, stride=STRIDE, thresholds={'candidate': 0.5, 'rearm_below': 0.35},
+                         members=len(score.nets))
         self.serial = self._open_transport()
+        self.runlog.event('transport_open', source=str(self.port), ble_batch=getattr(self.serial, 'batch', None))
         try:
             self.serial.reset_input_buffer()
             self.started = time.monotonic()
@@ -154,6 +168,7 @@ class WiredIMU:
         return self
 
     def __exit__(self, *_):
+        self.runlog.event('sensor_stop', frames=self.total)
         with self.cv:
             self.stop.set()
             self.cv.notify_all()
@@ -188,14 +203,17 @@ class WiredIMU:
                     if not line:
                         continue
                     if line.startswith(b'ERR,'):
+                        self.runlog.event('firmware_error', line=line[:60].decode('ascii', 'replace'))
                         raise SensorError('firmware reports an I2C fault')
                     try:
                         frame = parse_frame(line)
                     except ValueError:
-                        self.stream.reset()
+                        self.runlog.event('parse_error', line=line[:60].decode('ascii', 'replace'))
+                        self.stream.reset('parse_error')
                         self.pending = None
                         continue
                     now = time.monotonic()
+                    self.runlog.raw(now, *frame)
                     p = self.stream.push(frame)
                     if self.stream.count <= 1:
                         self.pending = None
@@ -203,9 +221,11 @@ class WiredIMU:
                     self.total += 1
                     if p is not None:
                         last_score = now
+                        self.runlog.window(now, frame[0], frame[1], p, getattr(self.stream.score, 'members', None))
                         self._consider(p, now)
                     self.cv.notify_all()
         except Exception as exc:
+            self.runlog.event('sensor_error', error=repr(exc))
             with self.cv:
                 self.error = exc
                 self.cv.notify_all()
@@ -213,10 +233,13 @@ class WiredIMU:
     def _consider(self, score, now):
         if not self.active and now >= self.unlock_at:
             if score <= 0.35:
+                if not self.armed:
+                    self.runlog.event('armed', now, p=round(score, 6))
                 self.armed = True
             elif self.armed and score > 0.5:
                 self.pending = now, score  # one-slot mailbox, never a trace queue
                 self.armed = False
+                self.runlog.event('candidate', now, p=round(score, 6))
 
     def wait_candidate(self):
         """Block until a fresh rising candidate. Return its score, not a diagnosis."""
@@ -230,7 +253,9 @@ class WiredIMU:
                     self.pending = None
                     if time.monotonic() - when <= STALE:
                         self.active = True
+                        self.runlog.event('candidate_taken', p=round(p, 6))
                         return p
+                    self.runlog.event('candidate_stale', p=round(p, 6))
                 self.cv.wait(0.1)
 
     def snapshot(self):
@@ -248,12 +273,15 @@ class WiredIMU:
                 self.cv.wait(0.1)
         peak = max(math.hypot(*r[:3]) for r in rows)
         gyro = sum(math.hypot(*r[3:]) for r in rows) / RECENT
-        return f'최근 0.5초 측정: 최대 가속도 크기 {peak:.2f} g, 평균 각속도 크기 {gyro:.1f} °/s.'
+        text = f'최근 0.5초 측정: 최대 가속도 크기 {peak:.2f} g, 평균 각속도 크기 {gyro:.1f} °/s.'
+        self.runlog.event('snapshot', peak_g=round(peak, 3), mean_gyro_dps=round(gyro, 2))
+        return text
 
     def rearm(self):
         with self.cv:
             self._check()
             self.pending = None
+            self.runlog.event('rearm')
             self.active = self.armed = False
             # A full window must age out, then a low score must precede a new high.
             self.unlock_at = time.monotonic() + 3.0
@@ -266,11 +294,19 @@ def main():
     ap.add_argument('--detector-dir', type=Path, default=DETECTOR)
     ap.add_argument('--model', choices=sorted(VARIANTS), default='ensemble')
     ap.add_argument('--observe', action='store_true', help='read one live observation without waiting for a candidate')
+    ap.add_argument('--log-dir', type=Path, default=DEFAULT_ROOT, help='run logs (raw samples + scores + events)')
+    ap.add_argument('--no-log', action='store_true')
     args = ap.parse_args()
-    with WiredIMU(args.port, baudrate=args.baudrate, detector_dir=args.detector_dir, model=args.model) as sensor:
-        if not args.observe:
-            print(f'fall_candidate p={sensor.wait_candidate():.6f}', flush=True)
-        print(sensor.snapshot())
+    log = None if args.no_log else RunLog(args.log_dir)
+    try:
+        with WiredIMU(args.port, baudrate=args.baudrate, detector_dir=args.detector_dir, model=args.model, log=log) as sensor:
+            if not args.observe:
+                print(f'fall_candidate p={sensor.wait_candidate():.6f}', flush=True)
+            print(sensor.snapshot())
+    finally:
+        if log:
+            log.close()
+            print(f'run log: {log.path}', flush=True)
 
 
 if __name__ == '__main__':

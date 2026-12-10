@@ -6,3 +6,4 @@ outputs/
 checkpoints/
 *.wav
 *.gguf
+logs/
