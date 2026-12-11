@@ -244,7 +244,7 @@ class PhoneDialogue(LocalDialogue):
         if bind in ('', '0.0.0.0', '::'):
             raise ValueError('refusing a wildcard bind; use the tailnet address (or loopback)')
         self.bind = tailscale_ip() if bind == 'auto' else bind
-        self.port, self.public_url, self.connect_timeout = port, public_url, connect_timeout
+        self.phone_port, self.public_url, self.connect_timeout = port, public_url, connect_timeout  # NOT self.port: that is the LLM server's port
         self.bridge = PhoneBridge(token)
         self.server = self.thread = None
 
@@ -253,8 +253,8 @@ class PhoneDialogue(LocalDialogue):
         if self.server:
             return
         handler = make_handler(self.bridge, self.pack, frozenset(play.CLIPS))
-        self.server = QuietServer((self.bind, self.port), handler)
-        self.port = self.server.server_address[1]
+        self.server = QuietServer((self.bind, self.phone_port), handler)
+        self.phone_port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={'poll_interval': .2}, daemon=True)
         self.thread.start()
 
@@ -267,7 +267,7 @@ class PhoneDialogue(LocalDialogue):
 
     def url(self):
         """Link for the phone. Contains the run token: print it to the operator's console only, never to logs."""
-        base = (self.public_url or f'http://{self.bind}:{self.port}').rstrip('/')
+        base = (self.public_url or f'http://{self.bind}:{self.phone_port}').rstrip('/')
         return f'{base}/?t={self.bridge.token}'
 
     def _wait_phone(self, timeout):

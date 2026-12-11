@@ -79,12 +79,12 @@ class PhoneBase(unittest.TestCase):
         self.phones = []
 
     def phone(self, script):
-        ph = FakePhone(self.io.port, 'tok-test', script)
+        ph = FakePhone(self.io.phone_port, 'tok-test', script)
         ph.start(); self.phones.append(ph); self.addCleanup(setattr, ph, 'stop', True)
         return ph
 
     def raw(self, method, path, body=None, headers=None):
-        c = http.client.HTTPConnection('127.0.0.1', self.io.port, timeout=10)
+        c = http.client.HTTPConnection('127.0.0.1', self.io.phone_port, timeout=10)
         try:
             c.request(method, path, body, headers or {})
             r = c.getresponse()
@@ -184,7 +184,7 @@ class SecurityTests(PhoneBase):
     def test_oversized_and_unframed_uploads_are_refused(self):
         h = {'X-Token': 'tok-test'}
         self.assertEqual(self.raw('POST', '/api/audio?id=1', b'\0' * (pa.MAX_PCM + 2), h)[0], 413)
-        c = http.client.HTTPConnection('127.0.0.1', self.io.port, timeout=5)
+        c = http.client.HTTPConnection('127.0.0.1', self.io.phone_port, timeout=5)
         c.putrequest('POST', '/api/done?id=1'); c.putheader('X-Token', 'tok-test'); c.putheader('Transfer-Encoding', 'chunked'); c.endheaders()
         self.assertEqual(c.getresponse().status, 411); c.close()
 
@@ -260,6 +260,11 @@ class RunCheckTests(PhoneBase):
         ph = self.phone(script)
         logs = []
         return ph, pa.run_check(self.io, seconds=1, log=logs.append), logs
+
+    def test_phone_server_port_never_replaces_the_llm_port(self):
+        # regression: both used self.port, so `runtime live --phone-bind` sent LLM requests to the phone server
+        self.assertEqual(self.io.port, 8080)
+        self.assertNotIn(self.io.phone_port, (0, 8080))
 
     def test_all_steps_run_in_order(self):
         ph, res, logs = self.run_it({'beep': lambda ph, c: ph.done(c), 'play': lambda ph, c: ph.done(c),
