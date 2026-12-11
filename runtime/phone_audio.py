@@ -326,7 +326,8 @@ class PhoneDialogue(LocalDialogue):
     def subtitle(self, clip):
         """Caption for a prompt clip. The WAV pack is recorded separately: if its wording differs, put the real text in
         <pack>/texts.json ({"initial_check": "..."}) and the page shows that instead of the defaults."""
-        texts = dict(QUESTIONS, raise_alert='도움을 요청했어요. 곧 연락이 갈 거예요.', close_event='알겠습니다. 상황을 종료할게요.')
+        texts = dict(QUESTIONS, raise_alert='도움을 요청했어요. 곧 연락이 갈 거예요.', close_event='알겠습니다. 상황을 종료할게요.',
+                     sos_alarm='도와주세요! 도와주세요! 사람이 쓰러졌어요!')
         try:
             import json as _json
             texts.update(_json.loads((Path(self.pack) / 'texts.json').read_text(encoding='utf-8')))

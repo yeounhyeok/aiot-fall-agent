@@ -20,19 +20,73 @@ def route(decision, transcript):
     return None
 
 
+import re
+
+DEVICE_ERRORS = (ValueError, RuntimeError, OSError)  # DialogueError is a RuntimeError; sensor faults are raised elsewhere
+SILENT_LIMIT = 2      # consecutive unanswered questions after a confirmed fall -> emergency (scenario D)
+SOS_REPEAT = 3        # times the on-device 'help me' alarm is played after a no-response escalation
+# Safety net over the language model: a close decision is never accepted when the reply itself says otherwise.
+STRONG = re.compile(r'안괜찮|괜찮지않|괜찮지가않|안좋아|살려|못일어|못움직|안움직')
+WEAK = re.compile(r'넘어졌|넘어짐|쓰러|아파|아프|다쳤|다친|어지러|도와|일일구|119|구급')
+
+
+def safety_net(decision, text):
+    """Return (decision, reason). Only ever turns a close_event into something more cautious."""
+    if not isinstance(decision, dict) or decision.get('call', {}).get('name') != 'close_event':
+        return decision, None
+    t = re.sub(r'\s', '', text)
+    if STRONG.search(t):
+        return {'evidence': text, 'call': {'name': 'raise_alert', 'arguments': {'reason': 'help_requested'}}, 'next_prompt': None}, 'distress_phrase'
+    if WEAK.search(t):
+        return {'evidence': text, 'call': {'name': 'ask_checkin', 'arguments': {'reason': 'unclear_reply'}}, 'next_prompt': 'offer_help'}, 'risk_phrase'
+    if t.endswith('?') and len(t) <= 5:
+        return {'evidence': text, 'call': {'name': 'ask_checkin', 'arguments': {'reason': 'unclear_reply'}}, 'next_prompt': 'repeat_last'}, 'question_back'
+    return decision, None
+
+
+def _try(fn, what, log, trace):
+    """Run a phone/speaker call; a device failure is logged and reported, never fatal to monitoring."""
+    try:
+        return True, fn()
+    except DEVICE_ERRORS as exc:
+        log(f'device_error {what}: {exc}')
+        if trace:
+            trace('device_error', what=what, error=str(exc)[:200])
+        return False, None
+
+
+def _alert(io, decision, *, alerts, log, no_response=False):
+    if not alerts:
+        log('notification=disabled')
+        return
+    try:
+        status, _ = io.notify(decision, no_response=no_response) if no_response else io.notify(decision)
+    except DEVICE_ERRORS:
+        status = 'unconfirmed'
+    log('notification='+status)
+
+
 def check_event(sensor, io, *, max_turns=4, log=print, alerts=False, trace=None, silence_alert=True):
     """Return one outcome. An unresolved episode is never called a false alarm.
 
-    silence_alert: if every reply of the episode is empty (nobody answered any of max_turns questions after a fall
-    candidate), escalate as 'no_response_alert' instead of 'unresolved'. Any spoken reply keeps the old behaviour.
+    silence_alert: SILENT_LIMIT consecutive unanswered questions after a fall candidate escalate as
+    'no_response_alert' (alert + on-device alarm) instead of 'unresolved'.
+    A phone/speaker failure never ends monitoring: if the device cannot ask, the episode escalates as 'device_error_alert'.
     """
     if not 1 <= max_turns <= 10:
         raise ValueError('max_turns outside 1..10')
-    question, history, spoke = 'initial_check', [], False
+    question, history, silent = 'initial_check', [], 0
     for turn in range(1, max_turns + 1):
-        io.say(question)  # finish speaker playback before opening the microphone
-        text = io.listen().strip()
-        spoke = spoke or bool(text)
+        ok, _ = _try(lambda: io.say(question), 'say ' + question, log, trace)  # finish playback before the microphone
+        if not ok:
+            ok, _ = _try(lambda: io.say(question), 'say ' + question + ' (retry)', log, trace)
+        if not ok:
+            log('cannot ask: escalating')
+            _alert(io, NO_RESPONSE, alerts=alerts, log=log, no_response=True)
+            return 'device_error_alert'
+        ok, text = _try(io.listen, 'listen', log, trace)
+        text = (text or '').strip() if ok else ''
+        silent = 0 if text else silent + 1
         observation = sensor.snapshot()  # fresh after this reply, not the triggering window
         history.append({'sensor':observation,'device':QUESTIONS[question],'transcript':text})
         history = history[-2:]
@@ -40,45 +94,39 @@ def check_event(sensor, io, *, max_turns=4, log=print, alerts=False, trace=None,
         if text:
             try:
                 decision = io.decide(history)
-            except (ValueError, RuntimeError, OSError):
+            except DEVICE_ERRORS:
                 log('policy_unavailable')
+            guarded, why = safety_net(decision, text)
+            if why:
+                log(f'safety_net {why}: close_event overridden')
+                if trace:
+                    trace('safety_override', reason=why, model=decision, used=guarded)
+                decision = guarded
         action = route(decision,text) or 'clarify_status'
         log(f'turn={turn} route={action}')
         if trace:
             trace('dialogue_turn', turn=turn, question=question, device=QUESTIONS[question], transcript=text, observation=observation,
                   decision=decision, route=action)
         if action == 'raise_alert':
-            # Speaker and webhook are independent. Failed playback must not suppress the alert.
-            try:
-                io.say(action)
-            finally:
-                if alerts:
-                    try:
-                        status, _ = io.notify(decision)
-                    except (ValueError, RuntimeError, OSError):
-                        status = 'unconfirmed'
-                    log('notification='+status)
-                else:
-                    log('notification=disabled')
+            # Speaker and alert are independent. Failed playback must not suppress the alert.
+            _try(lambda: io.say(action), 'say raise_alert', log, trace)
+            _alert(io, decision, alerts=alerts, log=log)
             return action
         if action == 'close_event':
-            io.say(action)
+            _try(lambda: io.say(action), 'say close_event', log, trace)
             return action
+        if silence_alert and silent >= SILENT_LIMIT:
+            break
         if action != 'repeat_last':
             question = action
-    if silence_alert and not spoke:
-        log('no response to any question: escalating')
-        try:
-            io.say('raise_alert')
-        finally:
-            if alerts:
-                try:
-                    status, _ = io.notify(NO_RESPONSE, no_response=True)
-                except (ValueError, RuntimeError, OSError):
-                    status = 'unconfirmed'
-                log('notification='+status)
-            else:
-                log('notification=disabled')
+    if silence_alert and silent >= SILENT_LIMIT:
+        log(f'no response to {silent} questions in a row: escalating')
+        _try(lambda: io.say('raise_alert'), 'say raise_alert', log, trace)
+        _alert(io, NO_RESPONSE, alerts=alerts, log=log, no_response=True)
+        for _ in range(SOS_REPEAT):
+            ok, _ = _try(lambda: io.say('sos_alarm'), 'say sos_alarm', log, trace)
+            if not ok:
+                break
         return 'no_response_alert'
     log('unresolved: turn limit reached; no close or external dispatch')
     return 'unresolved'

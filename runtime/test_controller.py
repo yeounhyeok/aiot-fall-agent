@@ -17,18 +17,25 @@ class Flow(unittest.TestCase):
     def test_silence_escalates_by_default(self):
         io,out=self.run_case('silence',alerts=True)
         self.assertEqual((out,io.sent,io.no_response),('no_response_alert',1,True));self.assertFalse(io.histories)
-        self.assertEqual(io.questions,['initial_check']+['clarify_status']*3+['raise_alert'])
+        self.assertEqual(io.questions,['initial_check','clarify_status','raise_alert']+['sos_alarm']*3)
     def test_silence_without_alerts_flag_sends_nothing(self):
         io,out=self.run_case('silence');self.assertEqual((out,io.sent),('no_response_alert',0))
     def test_silence_alert_can_be_disabled(self):
         io,out=self.run_case('silence',alerts=True,silence_alert=False);self.assertEqual((out,io.sent,len(io.questions)),('unresolved',0,4))
-    def test_any_spoken_reply_prevents_silence_escalation(self):
+    def test_one_spoken_reply_between_silences_is_not_an_emergency(self):
         class Mumble(Replay):
             def listen(self):
                 self.turn += 1
                 return '잘 못 들었어요.' if self.turn == 2 else ''
-        io=Mumble('x');out=monitor(io,io,one=True,log=lambda _:None,alerts=True)
+        io=Mumble('x');out=monitor(io,io,one=True,log=lambda _:None,alerts=True,max_turns=3)
         self.assertEqual((out,io.sent),('unresolved',0))
+    def test_two_silences_in_a_row_after_speech_escalate(self):
+        class Fade(Replay):
+            def listen(self):
+                self.turn += 1
+                return '잘 못 들었어요.' if self.turn == 1 else ''
+        io=Fade('x');out=monitor(io,io,one=True,log=lambda _:None,alerts=True)
+        self.assertEqual((out,io.sent,io.no_response),('no_response_alert',1,True))
     def test_no_fabricated_evidence(self):
         io=Replay('help');d=io.decide([{'transcript':'도와주세요.'}]);self.assertIsNone(route(d,'다시요.'));self.assertIsNone(route({},'네'))
 

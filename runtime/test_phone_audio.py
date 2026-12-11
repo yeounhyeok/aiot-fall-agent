@@ -250,8 +250,9 @@ class CheckAndFlowTests(PhoneBase):
             def snapshot(self): return 's'
         self.io.slack = 0.3
         with patch.object(self.io, 'transcribe_pcm', return_value='도와주세요.'), patch.object(self.io, 'decide', return_value=alert), \
-                patch.object(self.io, 'notify', return_value=('sent', None)) as notify, self.assertRaises(d.DialogueError):
-            check_event(Sensor(), self.io, log=lambda m: None, alerts=True)
+                patch.object(self.io, 'notify', return_value=('sent', None)) as notify:
+            # a dead phone no longer ends monitoring: the alert prompt failure is logged, the outcome is still the alert
+            self.assertEqual(check_event(Sensor(), self.io, log=lambda m: None, alerts=True), 'raise_alert')
         notify.assert_called_once_with(alert)   # speaker and webhook are independent
 
 

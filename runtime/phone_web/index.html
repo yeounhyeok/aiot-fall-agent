@@ -315,14 +315,42 @@ const WORKLET = `class Cap extends AudioWorkletProcessor{process(i){const c=i[0]
 async function report(id, error) {
   await fetch('/api/done?id=' + id, { method: 'POST', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify(error ? { error } : {}) });
 }
+// Audio can silently stall on phones (screen lock, a call, the mic switching the audio route): the AudioContext stays
+// 'suspended'/'interrupted' and resume() or onended never settle. Every step is bounded, the context is rebuilt once, and an
+// <audio> element is the fallback, so the server always gets a fast done/error instead of a 20 s silent timeout.
+async function addWorklet() { await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }))); }
+async function ensureCtx() {
+  if (ctx.state !== 'running') { try { await Promise.race([ctx.resume(), sleep(1500)]); } catch (_) {} }
+  if (ctx.state === 'running') return;
+  logErr('폰', '오디오 재시작 (' + ctx.state + ')', 'warn');
+  try { await ctx.close(); } catch (_) {}
+  ctx = new (window.AudioContext || window.webkitAudioContext)();
+  try { await Promise.race([ctx.resume(), sleep(1500)]); } catch (_) {}
+  await addWorklet();
+  if (ctx.state !== 'running') throw new Error('audio context ' + ctx.state);
+}
+function bounded(p, ms, what) { return Promise.race([p, sleep(ms).then(() => { throw new Error(what + ' timeout'); })]); }
+async function playElement(bytes) {
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' })), a = new Audio(url);
+  try {
+    await new Promise((res, rej) => { a.onended = res; a.onerror = () => rej(new Error('audio element error')); a.play().catch(rej); });
+  } finally { URL.revokeObjectURL(url); }
+}
 async function playClip(cmd) {
   setState('안내 재생 중', '', true);
-  const r = await fetch(cmd.url || ('/api/clip/' + cmd.clip), { headers: H });
+  const r = await bounded(fetch(cmd.url || ('/api/clip/' + cmd.clip), { headers: H }), 8000, 'clip fetch');
   if (!r.ok) throw new Error('clip ' + r.status);
-  const buf = await ctx.decodeAudioData(await r.arrayBuffer());
-  const src = ctx.createBufferSource();
-  src.buffer = buf; src.connect(ctx.destination);
-  await new Promise(res => { src.onended = res; src.start(); });
+  const bytes = await r.arrayBuffer();
+  try {
+    await ensureCtx();
+    const buf = await ctx.decodeAudioData(bytes.slice(0));
+    const src = ctx.createBufferSource();
+    src.buffer = buf; src.connect(ctx.destination);
+    await bounded(new Promise(res => { src.onended = res; src.start(); }), (buf.duration + 3) * 1000, 'playback');
+  } catch (e) {
+    logErr('폰', 'WebAudio 재생 실패, 기본 플레이어로 재시도: ' + (e && e.message || e), 'warn');
+    await bounded(playElement(bytes), 20000, 'fallback playback');
+  }
   await report(cmd.id);
 }
 async function beep(cmd) {
@@ -370,7 +398,7 @@ async function loop() {
     }
     if (cmd.kind === 'idle') { setState('대기 중', '', true); continue; }
     try {
-      if (ctx.state !== 'running') await ctx.resume();
+      if (cmd.kind !== 'play') await ensureCtx();   // play handles its own context and fallback
       if (cmd.kind === 'play') await playClip(cmd);
       else if (cmd.kind === 'beep') await beep(cmd);
       else if (cmd.kind === 'record') await record(cmd);
@@ -398,7 +426,7 @@ $('start').onclick = async () => {
   try {
     ctx = new (window.AudioContext || window.webkitAudioContext)();
     await ctx.resume();
-    await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' })));
+    await addWorklet();
     // Ask for microphone permission once now (user gesture), then release it until a recording is requested.
     (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks().forEach(t => t.stop());
   } catch (e) {

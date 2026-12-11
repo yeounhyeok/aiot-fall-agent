@@ -5,7 +5,7 @@ import subprocess
 import wave
 
 QUESTIONS = ('initial_check', 'clarify_status', 'offer_help')
-CLIPS = QUESTIONS + ('raise_alert', 'close_event')
+CLIPS = QUESTIONS + ('raise_alert', 'close_event', 'sos_alarm')  # sos_alarm: on-device 'help me' alarm after no response
 PACK = Path(__file__).resolve().parent / 'wav'
 
 
