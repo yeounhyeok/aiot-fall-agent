@@ -1,8 +1,10 @@
 """Use `python -m runtime live --help` from the repo root."""
 import argparse
+import os
+import re
 from pathlib import Path
 from .controller import monitor
-from .runlog import DEFAULT_ROOT, RunLog
+from .runlog import DEFAULT_ROOT, RunLog, Live
 
 
 def main():
@@ -38,9 +40,12 @@ def main():
         if args.mic or args.speaker:
             p.error('--phone-bind replaces --mic/--speaker')
         from .phone_audio import PhoneDialogue
+        token = os.environ.get('FALL_PHONE_TOKEN') or None   # fixed link across restarts of one demo session (demo/siyeon_run.sh)
+        if token is not None and not re.fullmatch(r'[A-Za-z0-9_-]{16,64}', token):
+            p.error('FALL_PHONE_TOKEN must be 16..64 characters of [A-Za-z0-9_-]')
         try:
             io = PhoneDialogue(pack=args.pack, asr_dir=args.asr_dir, endpoint=args.endpoint, bind=args.phone_bind,
-                               port=args.phone_port, public_url=args.phone_url, connect_timeout=args.phone_wait)
+                               port=args.phone_port, public_url=args.phone_url, connect_timeout=args.phone_wait, token=token)
             io.start()
         except (ValueError, OSError, RuntimeError) as exc:
             p.error(f'phone server: {exc}')
@@ -55,10 +60,16 @@ def main():
         getattr(io, 'close', lambda: None)()
         raise
     runlog = None if args.no_log else RunLog(args.log_dir)
+    bus = getattr(io, 'bus', None)       # phone page live view: mirrors run-log events, never changes a decision
+    if bus is not None:
+        if runlog is None:
+            runlog = Live()
+        runlog.add_listener(bus)
     log, trace = print, None
     if runlog:
         runlog.meta(alerts_enabled=bool(args.discord), max_turns=args.max_turns, endpoint=args.endpoint, silence_alert=not args.no_silence_alert, posture_deg=args.posture_deg or None)
-        print(f'run log: {runlog.path}', flush=True)
+        if runlog.path:
+            print(f'run log: {runlog.path}', flush=True)
         def log(msg):
             print(msg, flush=True)
             runlog.event('controller', msg=msg)

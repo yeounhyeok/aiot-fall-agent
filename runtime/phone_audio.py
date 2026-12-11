@@ -2,7 +2,7 @@
 
 The Jetson runs a small HTTP server. The phone opens its page, taps one button (browser autoplay and microphone rules
 need a user gesture) and long-polls for commands: play a prompt clip, record N frames, beep (self-test). Recorded
-audio comes back as mono 16 kHz signed little-endian PCM and goes straight to the local speech recognition and policy path in
+audio comes back as mono 16 kHz signed little-endian PCM and goes straight to the existing Whisper/policy path in
 `LocalDialogue`; nothing is written to disk. TLS is terminated in front of this server (the homelab NPM): browsers only
 allow microphone access on HTTPS pages.
 
@@ -20,7 +20,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from .dialogue import DialogueError, LocalDialogue, RATE
+from .dialogue import DialogueError, LocalDialogue, RATE, LISTEN_SECONDS
+from .controller import QUESTIONS
+from .phone_events import EventBus
 
 WEB = Path(__file__).with_name('phone_web')
 POLL_SECONDS = 15        # long-poll length; must stay below the reverse proxy's read timeout (NPM default 60 s)
@@ -105,7 +107,7 @@ class PhoneBridge:
         return result
 
 
-def make_handler(bridge, clips_dir, clip_names):
+def make_handler(bridge, clips_dir, clip_names, bus=None):
     web = {'/': ('index.html', 'text/html; charset=utf-8')}
 
     class Handler(BaseHTTPRequestHandler):
@@ -160,6 +162,22 @@ def make_handler(bridge, clips_dir, clip_names):
                             if 'id' in cmd:
                                 bridge.requeue(cmd['id'])
                             raise
+                elif u.path == '/api/events':
+                    if self._auth():
+                        if bus is None:
+                            return self._json(404, {'error': 'no live view'})
+                        q = parse_qs(u.query)
+                        raw = q.get('since', ['now'])[0]
+                        if raw == 'now':   # first call after (re)load: recent non-telemetry history, no backlog flood
+                            with bus.cv:
+                                recent = list(bus.main)[-40:]
+                                self._json(200, {'events': recent, 'last': bus.n, 'id': bus.id})
+                        else:
+                            try:
+                                since = int(raw)
+                            except ValueError:
+                                return self._json(400, {'error': 'bad since'})
+                            self._json(200, bus.get(since, 12.0))
                 elif u.path.startswith('/api/clip/'):
                     name = u.path[len('/api/clip/'):]
                     if self._auth():
@@ -246,13 +264,14 @@ class PhoneDialogue(LocalDialogue):
         self.bind = tailscale_ip() if bind == 'auto' else bind
         self.phone_port, self.public_url, self.connect_timeout = port, public_url, connect_timeout  # NOT self.port: that is the LLM server's port
         self.bridge = PhoneBridge(token)
+        self.bus = EventBus()
         self.server = self.thread = None
 
     def start(self):
         from device_audio import play
         if self.server:
             return
-        handler = make_handler(self.bridge, self.pack, frozenset(play.CLIPS))
+        handler = make_handler(self.bridge, self.pack, frozenset(play.CLIPS), self.bus)
         self.server = QuietServer((self.bind, self.phone_port), handler)
         self.phone_port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={'poll_interval': .2}, daemon=True)
@@ -260,6 +279,7 @@ class PhoneDialogue(LocalDialogue):
 
     def close(self):
         self.bridge.close()
+        self.bus.close()
         if self.server:
             self.server.shutdown()
             self.server.server_close()
@@ -295,8 +315,36 @@ class PhoneDialogue(LocalDialogue):
         with wave.open(str(path), 'rb') as w:
             seconds = w.getnframes() / w.getframerate()
         self._wait_phone(self.connect_grace)
-        self.bridge.request('play', wait=seconds + self.slack, clip=clip)
+        self.bus.publish('say', clip=clip, text=self.subtitle(clip), seconds=round(seconds, 1))
+        try:
+            self.bridge.request('play', wait=seconds + self.slack, clip=clip)
+        except DialogueError as exc:
+            self.bus.error('음성 출력', exc)
+            raise
         self._last_question = clip if clip in play.QUESTIONS else None
+
+    def subtitle(self, clip):
+        """Caption for a prompt clip. The WAV pack is recorded separately: if its wording differs, put the real text in
+        <pack>/texts.json ({"initial_check": "..."}) and the page shows that instead of the defaults."""
+        texts = dict(QUESTIONS, raise_alert='도움을 요청했어요. 곧 연락이 갈 거예요.', close_event='알겠습니다. 상황을 종료할게요.')
+        try:
+            import json as _json
+            texts.update(_json.loads((Path(self.pack) / 'texts.json').read_text(encoding='utf-8')))
+        except (OSError, ValueError):
+            pass
+        return texts.get(clip, clip)
+
+    def listen(self):
+        self.bus.publish('listen', seconds=LISTEN_SECONDS)
+        try:
+            pcm = self._capture(RATE * LISTEN_SECONDS)
+            self.bus.publish('transcribing')
+            text = self.transcribe_pcm(pcm)
+        except DialogueError as exc:
+            self.bus.error('음성 인식', exc)
+            raise
+        self.bus.publish('heard', text=text, empty=not text.strip(), level=round(rms(pcm)))
+        return text
 
     def _capture(self, frames):
         self._wait_phone(self.connect_grace)

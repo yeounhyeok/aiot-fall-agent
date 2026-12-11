@@ -24,8 +24,18 @@ MIN_FREE = 200 * 1024 ** 2  # stop writing raw samples below this much free disk
 FLUSH_ROWS = 50             # raw.csv is flushed at least every 0.5 s at 100 Hz
 
 
+def _dispatch(listeners, *args):
+    """Live view hooks (phone page). A listener must never be able to break detection or logging."""
+    for fn in tuple(listeners):
+        try:
+            fn(*args)
+        except Exception:
+            pass
+
+
 class _Null:
     """No-op sink so the detector code never has to test for 'logging disabled'."""
+    def add_listener(self, bus): pass
     path = None
     def raw(self, *a, **k): pass
     def window(self, *a, **k): pass
@@ -35,6 +45,31 @@ class _Null:
 
 
 NULL = _Null()
+
+
+class Live(_Null):
+    """No files: only feeds listeners (phone page) when the run log is disabled with --no-log."""
+    path = None
+
+    def __init__(self):
+        self.t0 = time.monotonic()
+        self.listeners, self.raw_listeners = [], []
+
+    def add_listener(self, bus):
+        self.listeners.append(bus.on_event)
+        self.raw_listeners.append(bus.on_raw)
+
+    def event(self, kind, _now=None, **data):
+        _dispatch(self.listeners, {'t': round((time.monotonic() if _now is None else _now) - self.t0, 3), 'kind': kind, **data})
+
+    def raw(self, now, seq, us, axes):
+        _dispatch(self.raw_listeners, now, seq, us, axes)
+
+    def window(self, now, seq, us, p, members=None):
+        self.event('window', now, seq=seq, us=us, p=float(p), members=None if members is None else [float(m) for m in members])
+
+    def close(self, **final):
+        self.event('end', **final)
 
 
 def _git_commit():
@@ -52,6 +87,7 @@ class RunLog:
     def __init__(self, root=DEFAULT_ROOT, *, argv=None):
         self.t0 = time.monotonic()
         self.lock = threading.Lock()
+        self.listeners, self.raw_listeners = [], []
         self.dead = False
         self.closed = False
         self.rows = 0
@@ -91,6 +127,11 @@ class RunLog:
         return round((time.monotonic() if now is None else now) - self.t0, 3)
 
     # -- public API (all thread-safe, never raises) ----------------------------------------------------------------
+    def add_listener(self, bus):
+        """Mirror events and raw samples to a live view (`phone_events.EventBus`). Does not touch the files."""
+        self.listeners.append(bus.on_event)
+        self.raw_listeners.append(bus.on_raw)
+
     def meta(self, **kw):
         with self.lock:
             if self.dead:
@@ -103,6 +144,7 @@ class RunLog:
 
     def event(self, kind, _now=None, **data):
         rec = {'t': self._rel(_now), 'wall': dt.datetime.now().astimezone().isoformat(timespec='milliseconds'), 'kind': kind, **data}
+        _dispatch(self.listeners, rec)
         with self.lock:
             if self.dead:
                 return
@@ -112,6 +154,7 @@ class RunLog:
                 self._fail(exc)
 
     def raw(self, now, seq, us, axes):
+        _dispatch(self.raw_listeners, now, seq, us, axes)
         with self.lock:
             if self.dead or not self.raw_ok:
                 return
