@@ -54,10 +54,16 @@ class ReconnectTests(unittest.TestCase):
         self.assertIn('down for more than', str(port.error))
 
     def test_first_connection_failure_still_fails_startup(self):
-        ScriptedPort.script = ['down']
-        with self.assertRaises(SensorError):
-            with patch.object(ScriptedPort, 'close', lambda self: self.stop.set()):
+        ScriptedPort.script = []  # always 'down'
+        with patch.object(ble_imu, 'START_S', 1.0), patch.object(ScriptedPort, 'close', lambda self: self.stop.set()):
+            with self.assertRaises(SensorError):
                 ScriptedPort('AA')
+
+    def test_startup_retries_a_missed_scan(self):
+        ScriptedPort.script = ['down', 'down', 'up']
+        port = ScriptedPort('AA')
+        self.addCleanup(port.close)
+        self.assertEqual((port.reconnects, port.error), (0, None))
 
 
 class Rec:

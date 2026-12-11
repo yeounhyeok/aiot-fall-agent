@@ -11,6 +11,7 @@ SERVICE = '7e516880-7e4e-48f1-a2ab-792dbae80300'
 SAMPLE = '7e516880-7e4e-48f1-a2ab-792dbae80301'
 BATCH = '7e516880-7e4e-48f1-a2ab-792dbae80302'  # Nano 33 BLE firmware only; UNO R4 firmware stays K=1
 HEAD, ROW, KMAX, TICK_US, U32 = 8, 12, 5, 10000, 0xffffffff
+START_S = 26  # first connection: keep scanning this long before failing startup (weak signal / board still booting)
 RECONNECT_S = 60  # how long a dropped link may stay down (sensor blind) before the runtime gives up
 
 
@@ -59,7 +60,7 @@ class BLEPort:
             raise SensorError('BLE subscription failed: ' + str(self.error or 'timeout'))
 
     def _worker(self):
-        down_since = None
+        down_since, t0 = None, time.monotonic()
         try:
             while not self.stop.is_set():
                 try:
@@ -69,7 +70,10 @@ class BLEPort:
                     if self.stop.is_set():
                         return
                     if not self.ready.is_set():
-                        raise  # never connected once: fail startup loudly, no retry
+                        if time.monotonic() - t0 > START_S:
+                            raise  # never connected within the startup window: fail loudly
+                        self.stop.wait(0.5)
+                        continue
                     now = time.monotonic()
                     if down_since is None or self.reconnecting is False:
                         down_since = now
