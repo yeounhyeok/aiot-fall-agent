@@ -1,0 +1,2 @@
+# Includes the upstream fix that preserves Korean word spacing.
+sherpa-onnx==2.0.4

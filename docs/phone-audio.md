@@ -4,11 +4,11 @@
 
 ```
 폰 브라우저 ──HTTPS──> 홈랩 NPM ──tailnet──> Jetson: runtime.phone_audio (HTTP 서버)
-  (스피커·마이크)        (TLS 종단)                      └ LocalDialogue (Whisper, 정책, 알림)
+  (스피커·마이크)        (TLS 종단)                      └ LocalDialogue (한국어 Zipformer, 정책, 알림)
 ```
 
 - Jetson이 호스팅합니다. 폰은 버튼 1회만 누르면 서버의 명령(안내음 재생 / N프레임 녹음 / 신호음)을 long-poll로 받습니다.
-- 녹음은 16 kHz mono s16le PCM으로 돌아와 기존 Whisper 경로로 바로 들어갑니다. 디스크에는 쓰지 않습니다.
+- 녹음은 16 kHz mono s16le PCM으로 돌아와 한국어 Zipformer로 바로 들어갑니다. 디스크에는 쓰지 않습니다.
 - 마이크는 녹음하는 동안만 엽니다. 켜 둔 채로 두면 일부 폰이 재생을 수화기 스피커로 돌립니다.
 - 브라우저는 HTTPS 페이지에서만 마이크를 허용합니다(예외: `localhost`). 그래서 NPM에서 TLS를 종단합니다.
 
@@ -50,7 +50,7 @@ python3 -m runtime.phone_audio --bind auto --public-url https://<도메인> --se
 확인하지 못한 것
 - 실제 폰의 마이크·스피커(에코 제거, 블루투스 이어폰으로의 라우팅, 화면 꺼짐 시 동작). 화면 켜짐 유지는 Wake Lock으로 요청하지만 폰별 동작은 미확인.
 - Jetson에서의 실행. (arm에서 `phone_audio` 단독 점검 서버를 띄워 tailnet·NPM·Cloudflare 경유로 페이지 200, 토큰 없는 API 401, 서버 없을 때 502는 확인했습니다. 폰 접속과 마이크 녹음은 미확인.)
-- Whisper 인식 품질(폰 마이크·소음 환경).
+- Zipformer 인식 품질(폰 마이크·소음 환경).
 
 ## 시연 전 체크
 

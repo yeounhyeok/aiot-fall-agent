@@ -14,7 +14,7 @@ def main():
     source = live.add_mutually_exclusive_group(required=True)
     source.add_argument('--port', help='wired IMU serial port')
     source.add_argument('--ble-address', help='BLE address of your UNO R4 WiFi')
-    live.add_argument('--asr-dir', required=True, type=Path, help='local Whisper-base model directory')
+    live.add_argument('--asr-dir', required=True, type=Path, help='local offline Korean Zipformer model directory')
     live.add_argument('--pack', type=Path, default=Path(__file__).resolve().parents[1]/'device_audio'/'wav')
     live.add_argument('--endpoint', default='http://127.0.0.1:8080')
     live.add_argument('--mic'); live.add_argument('--speaker')

@@ -6,13 +6,29 @@
 
 - Supply the five mono 16-bit PCM prompt WAVs (`initial_check`, `clarify_status`, `offer_help`, `raise_alert`, `close_event`) in `device_audio/wav/`. `say()` waits for the existing WAV player to finish. `repeat_last` repeats only a successfully played question.
 - Supply ALSA `aplay` and `arecord` and select usable speaker and microphone PCMs (`aplay -L`, `arecord -L`). `check()` opens both: it discards a short capture and plays silence. This checks that a PCM opens, not that a person can hear the speaker or that the correct microphone is selected.
-- Pre-stage a local `seastar105/whisper-small-komixv2` snapshot (Korean fine-tune of whisper-small; third-party, trained on AI Hub data, no licence stated on the Hub page) at revision `bb0a94da846d5d1b7001bb90810dea630a333084`, including real `model.safetensors` bytes, tokenizer and processor assets (see `ASSETS` in the module). Copy symlink targets as well, not just Hub snapshot links. Startup checks the digests and loads local files only. Set `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`. The Python environment needs compatible NumPy, torch and Transformers; `arecord` captures five seconds of 16 kHz mono S16_LE PCM straight into memory. Digital/near silence returns an empty string; a capture error is not silence. Noise can still produce a hallucinated transcript.
+- Install NumPy and the pinned Sherpa-ONNX release in the runtime environment. Sherpa-ONNX 2.0.4 includes the fix for dropped Korean word spaces. [Upstream spacing fix](https://github.com/k2-fsa/sherpa-onnx/pull/4132)
+- Extract the offline Korean Zipformer model as shown below. The runtime verifies the encoder, decoder, joiner and token table against their SHA-256 digests and runs recognition on the CPU. `arecord` captures five seconds of 16 kHz mono S16_LE PCM into memory. Silence or near silence returns an empty string, and capture errors raise an exception.
 - Pre-stage the separately built `Fall-Agent-Qwen3.5-2B-stage2-Q4_K_M.gguf` (Hub: `yeopeter1031/aiot-fall-qwen3.5-2b-gguf-r2`, SHA-256 `47cd169c7dba3c5fb20957ffa39773de63f53af2395b464e68074ed975ee83cc`; the earlier `...-step592-...` r1 file is no longer accepted by the adapter because its filename differs). Verify its SHA-256 against the build's trusted manifest before starting `llama-server -m /models/Fall-Agent-Qwen3.5-2B-stage2-Q4_K_M.gguf --host 127.0.0.1 --port 8080 -c 2048 -np 1`. Disable server prompt/request-body logging. The adapter checks `GET /health` and the `model_path` basename in `GET /props`; a filename is **not** a digest attestation. Router-mode servers and `/v1/chat/completions` proxies are not supported.
 
+Run these commands from the repository root to prepare the offline model.
+
+```sh
+python3 -m pip install numpy -r runtime/requirements-asr.txt
+model=sherpa-onnx-zipformer-korean-2024-06-24
+archive="$HOME/models/$model.tar.bz2"
+mkdir -p "$HOME/models" &&
+  curl -fL -o "$archive" "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$model.tar.bz2" &&
+  printf '%s  %s\n' 24bd409318f389cd2de0e295eb1acf91f4e8dfcc0d650490dd2a01f5b50d2c77 "$archive" | sha256sum --check &&
+  tar -xjf "$archive" -C "$HOME/models"
+```
+
 ```python
+from pathlib import Path
+
 from runtime.dialogue import LocalDialogue
 
-io = LocalDialogue(pack='device_audio/wav', asr_dir='/models/whisper-small-komixv2',
+asr_dir = Path.home() / 'models' / 'sherpa-onnx-zipformer-korean-2024-06-24'
+io = LocalDialogue(pack='device_audio/wav', asr_dir=asr_dir,
                    endpoint='http://127.0.0.1:8080', mic=None, speaker=None)
 io.check()  # checks local resources only; no Discord send
 ```
@@ -27,7 +43,7 @@ After `say(clip_id)` succeeds, record the **actual spoken question text**, senso
 
 Physical microphone/speaker playback, wired sensing and live GGUF inference together on the target Jetson have not been verified. The adapter does not automatically download models.
 
-**Dialogue model (stage 2).** Compared with r1 on the same text harness, stage 2 gave no wrong alert and no wrong close on 20 + 35 author-labelled sentences × 10 prompt conditions, and matched 15 of 15 (r1: 12 of 15) real recordings of one speaker in a quiet room through the pinned ASR. Expected actions were assigned by the author; the 35 sentences share their design list with the training rows, and noise, other speakers and mixed-intent utterances were not tested. See the Hub model card for details.
+**Dialogue model (stage 2).** Compared with r1 on the same text harness, stage 2 gave no wrong alert and no wrong close on 20 + 35 author-labelled sentences × 10 prompt conditions, and matched 15 of 15 (r1: 12 of 15) real recordings of one speaker in a quiet room through the then-current Whisper ASR. Expected actions were assigned by the author; the 35 sentences share their design list with the training rows, and noise, other speakers and mixed-intent utterances were not tested. See the Hub model card for details.
 
 ## 무응답 정책 (no_response_alert)
 
@@ -38,6 +54,6 @@ Physical microphone/speaker playback, wired sensing and live GGUF inference toge
 - 끄려면 `--no-silence-alert`. 실행 기록의 `meta`에 `silence_alert` 값이 남습니다.
 - 모델이 빈 발화에 대해 `raise_alert`를 내는 경우(환각)는 기존 `decide()` 검사가 그대로 막습니다(`terminal decision on silence`). 이 정책은 모델 판정이 아니라 컨트롤러가 직접 결정합니다.
 
-### ASR 모델 선택 (2026-12-10)
+### 이전 Whisper 모델 평가 (2026-12-10)
 
-학습 데이터를 만들 때는 `openai/whisper-base`로 합성 음성을 전사했지만(README ②), 런타임 ASR은 `seastar105/whisper-small-komixv2`로 바꿨습니다. 같은 15문장 실녹음(운혁 님 1명, 조용한 실내, gpu CPU)에서 글자 오류율은 base 14.9%, small 8.2%, ko-base 7.5%, ko-small 4.5%였습니다(전사 중앙값 0.24~0.98 s, Jetson 미측정). 이 수치는 일반 정확도가 아닙니다. 학습 때 전사기와 런타임 전사기가 다르다는 점은 LLM 쪽 분포 차이로 남습니다.
+학습 데이터를 만들 때는 `openai/whisper-base`로 합성 음성을 전사했지만(README ②), 당시 런타임에는 `seastar105/whisper-small-komixv2`를 사용했습니다. 같은 15문장 실녹음(운혁 님 1명, 조용한 실내, CPU)에서 글자 오류율은 base 14.9%, small 8.2%, ko-base 7.5%, ko-small 4.5%였습니다(전사 중앙값 0.24~0.98 s, Jetson 미측정). 이 수치는 해당 녹음의 Whisper 평가 결과입니다. 학습 때 전사기와 런타임 전사기가 다르다는 점은 LLM 쪽 분포 차이로 남습니다.

@@ -108,17 +108,17 @@
 **착용 모드:** 보조배터리로 구동한 UNO R4 WiFi가 MPU6050의 6축 신호만 BLE로 보냅니다. 마이크와 스피커는 Jetson에 유선으로 연결합니다. [BLE 스케치·배선·실행 안내](docs/ble-imu.md)
 
 ```sh
-python3 -m runtime live --ble-address "$UNO_BLE_ADDRESS" --asr-dir /models/whisper-small-komixv2
+python3 -m runtime live --ble-address "$UNO_BLE_ADDRESS" --asr-dir "$HOME/models/sherpa-onnx-zipformer-korean-2024-06-24"
 ```
 
 **USB 백업 모드:**
 
 [MPU6050·Arduino USB 배선과 펌웨어](docs/wired-imu.md) · [마이크·스피커·로컬 모델 준비](docs/local-dialogue.md) · [개인 안내 음성 팩](device_audio/README.md)
 
-보드에 스케치를 올리고 USB 포트를 확인한 뒤, 안내 WAV와 Whisper를 로컬에 준비하고 프로젝트 GGUF로 `llama-server`를 먼저 실행하세요. 아래 명령은 저장소 루트 기준이며 포트와 모델 경로는 실제 장치에 맞춰 바꿉니다. 실행 중 모델을 내려받지 않습니다.
+보드에 스케치를 올리고 USB 포트를 확인한 뒤, 안내 WAV와 한국어 Zipformer를 로컬에 준비하고 프로젝트 GGUF로 `llama-server`를 먼저 실행하세요. 아래 명령은 저장소 루트 기준이며 포트와 모델 경로는 실제 장치에 맞춰 바꿉니다. 실행 중 모델을 내려받지 않습니다.
 
 ```sh
-python3 -m runtime live --port /dev/ttyACM0 --asr-dir /models/whisper-small-komixv2
+python3 -m runtime live --port /dev/ttyACM0 --asr-dir "$HOME/models/sherpa-onnx-zipformer-korean-2024-06-24"
 ```
 
 CNN이 후보를 잡으면 안내를 재생하고 답을 듣습니다. 매 턴 새 센서 관측과 음성 전사를 함께 판단해 재질문·도움 요청·종료를 선택하고, 이벤트 처리가 끝나면 감시를 재개합니다. 무응답은 최대 4턴 후 미확인으로 남깁니다. 실제 Discord 알림은 비공개 환경변수 설정 후 `--discord`를 명시해야 활성화됩니다. 실제 UNO·Jetson에서의 종단 간 동작은 아직 확인하지 않았습니다.

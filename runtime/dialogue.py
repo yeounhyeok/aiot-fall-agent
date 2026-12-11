@@ -10,22 +10,12 @@ import sys
 from urllib.parse import urlsplit
 
 
-ASR_REPO = 'seastar105/whisper-small-komixv2'  # Korean fine-tune of openai/whisper-small (third-party, AI Hub data)
-ASR_REVISION = 'bb0a94da846d5d1b7001bb90810dea630a333084'
-# SHA-256 of the weight blob and Git blob IDs of the processor/config assets
-# in ASR_REPO at ASR_REVISION (also works with copied snapshots). The repo has no tokenizer.json;
-# the tokenizer is built from vocab.json/merges.txt, which are pinned below.
-WEIGHTS_SHA256 = '370b648897cd6800d43f76c03d9db8acebd9cd8cc6347ff26905e432800c0400'
-ASSETS = {
-    'added_tokens.json': 'e3d256c988462aa153dcabe2aa38b8e9b436c06f',
-    'config.json': '84a8a699e54d0e7806caadd391262d794036d655',
-    'generation_config.json': '82c6bf2d3b14b88ea91c0e08193180db22a559e8',
-    'merges.txt': '6038932a2a1f09a66991b1c2adae0d14066fa29e',
-    'normalizer.json': 'dd6ae819ad738ac1a546e9f9282ef325c33b9ea0',
-    'preprocessor_config.json': '91876762a536a746d268353c5cba57286e76b058',
-    'special_tokens_map.json': 'bf69932dca4b3719b59fdd8f6cc1978109509f6c',
-    'tokenizer_config.json': '3ae24e088bb83a2aaa76a3bf6e3f1cef13e78b53',
-    'vocab.json': '90e797dd4fd05d9dea443d702ca06be2463c5f2f',
+# SHA-256 of the offline Korean Zipformer assets from the sherpa-onnx release.
+ASR_ASSETS = {
+    'encoder-epoch-99-avg-1.onnx': '61cf3748b57222b214d60dd6ff5bdd08b22c0700043cc76eeeb6799de5138a25',
+    'decoder-epoch-99-avg-1.onnx': 'b486221625f4680659c21eaf0505c50e64a897583af4f9ca6f87dea762a33885',
+    'joiner-epoch-99-avg-1.onnx': '5ca771cfe39f1f865651c610394e3ff7fbfc437d900efe30e2079b6c1c125aa0',
+    'tokens.txt': '016bdf0965029263b7ad01b742366ee542ef0bef38261510e8176ff6f2e9e668',
 }
 GGUF = 'Fall-Agent-Qwen3.5-2B-stage2-Q4_K_M.gguf'
 SYSTEM = '낙상 확인 장치의 관측 대화(history)를 읽고 마지막 발화에 근거해 JSON 객체 하나만 출력하세요. evidence는 관측 발화의 근거, call은 name과 arguments.reason, next_prompt는 후속 질문 경로입니다. 도움 요청은 raise_alert/help_requested, 오경보 확인은 close_event/false_alarm, 불명확하면 ask_checkin/unclear_reply를 사용하세요. ask_checkin의 경로는 clarify_status, repeat_last, offer_help 중 하나이고 그 밖에는 null입니다. 관측되지 않은 말을 추측하지 마세요.'
@@ -40,16 +30,16 @@ class DialogueError(RuntimeError):
 
 def verify_asr(directory):
     directory = Path(directory)
-    for name, expected in ASSETS.items():
-        data = (directory / name).read_bytes()
-        if hashlib.sha1(b'blob %d\0' % len(data) + data).hexdigest() != expected:
-            raise DialogueError(f'wrong Whisper asset: {name}')
-    digest = hashlib.sha256()
-    with (directory / 'model.safetensors').open('rb') as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b''):
-            digest.update(block)
-    if digest.hexdigest() != WEIGHTS_SHA256:
-        raise DialogueError('wrong Whisper weights')
+    for name, expected in ASR_ASSETS.items():
+        digest = hashlib.sha256()
+        try:
+            with (directory / name).open('rb') as handle:
+                for block in iter(lambda: handle.read(1024 * 1024), b''):
+                    digest.update(block)
+        except OSError as exc:
+            raise DialogueError(f'cannot read Korean Zipformer asset: {name}') from exc
+        if digest.hexdigest() != expected:
+            raise DialogueError(f'wrong Korean Zipformer asset: {name}')
 
 
 def compact(obj):
@@ -154,13 +144,17 @@ class LocalDialogue:
     def _load_asr(self):
         if self._asr is None:
             verify_asr(self.asr_dir)
-            import torch
-            from transformers import WhisperProcessor, WhisperForConditionalGeneration
-            processor = WhisperProcessor.from_pretrained(self.asr_dir, local_files_only=True)
-            model = WhisperForConditionalGeneration.from_pretrained(
-                self.asr_dir, use_safetensors=True, local_files_only=True).float().eval()
-            device = 'cuda' if torch.cuda.is_available() else 'cpu'
-            self._asr = (processor, model.to(device), device)
+            from sherpa_onnx import OfflineRecognizer
+
+            self._asr = OfflineRecognizer.from_transducer(
+                encoder=str(self.asr_dir / 'encoder-epoch-99-avg-1.onnx'),
+                decoder=str(self.asr_dir / 'decoder-epoch-99-avg-1.onnx'),
+                joiner=str(self.asr_dir / 'joiner-epoch-99-avg-1.onnx'),
+                tokens=str(self.asr_dir / 'tokens.txt'),
+                num_threads=2,
+                sample_rate=RATE,
+                provider='cpu',
+            )
         return self._asr
 
     def check(self):
@@ -213,14 +207,11 @@ class LocalDialogue:
         samples = np.frombuffer(data, dtype='<i2').astype('float32') / 32768.0
         if not samples.size or np.sqrt(np.mean(samples ** 2)) <= 1e-4:
             return ''
-        processor, model, device = self._load_asr()
-        import torch
-        with torch.inference_mode():
-            features = processor(samples, sampling_rate=RATE, return_tensors='pt',
-                                 return_attention_mask=True).to(device)
-            ids = model.generate(**features, language='ko', task='transcribe', do_sample=False,
-                                 num_beams=1, max_new_tokens=128, return_timestamps=False)
-            return processor.batch_decode(ids, skip_special_tokens=True)[0].strip()
+        recognizer = self._load_asr()
+        stream = recognizer.create_stream()
+        stream.accept_waveform(RATE, samples)
+        recognizer.decode_stream(stream)
+        return stream.result.text.strip()
 
     def decide(self, history):
         prompt = make_prompt(history)

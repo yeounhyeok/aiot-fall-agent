@@ -2,7 +2,7 @@
 
 The Jetson runs a small HTTP server. The phone opens its page, taps one button (browser autoplay and microphone rules
 need a user gesture) and long-polls for commands: play a prompt clip, record N frames, beep (self-test). Recorded
-audio comes back as mono 16 kHz signed little-endian PCM and goes straight to the existing Whisper/policy path in
+audio comes back as mono 16 kHz signed little-endian PCM and goes straight to the local speech recognition and policy path in
 `LocalDialogue`; nothing is written to disk. TLS is terminated in front of this server (the homelab NPM): browsers only
 allow microphone access on HTTPS pages.
 
