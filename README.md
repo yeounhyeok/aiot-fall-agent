@@ -134,6 +134,7 @@ CNN이 후보를 잡으면 안내를 재생하고 답을 듣습니다. 매 턴 �
 ## 재현 자료 · Hugging Face와 Colab
 
 - [Colab에서 노트북 열기](https://colab.research.google.com/github/yeounhyeok/aiot-fall-agent/blob/main/notebooks/fall_dialogue_sft.ipynb) · [노트북 파일](notebooks/fall_dialogue_sft.ipynb) — 기본 모드는 CPU에서 자료 해시와 분할을 확인하고 기존 평가 결과를 표시합니다.
+- [런타임 대화 모델 GGUF r3 (stage 3, 현재 Jetson 사용)](https://huggingface.co/yeopeter1031/aiot-fall-qwen3.5-2b-gguf-r3/tree/e348c3949cd5184f81a7608b9eb03f4df1739431) — `Fall-Agent-Qwen3.5-2B-stage3-Q4_K_M.gguf`, SHA-256 `36d07be57e26293cdd92ce433f135890c2b9162eda7f0eaa1153438c6532b01a`. 원본 Qwen3.5-2B에서 새로 학습한 LoRA(r=8, 텍스트 전용 3,428건)로 "안 괜찮아" 같은 부정 답을 해제하던 문제를 고친 판입니다. 평가 범위와 한계는 카드에 있습니다. 이전 판: [r2](https://huggingface.co/yeopeter1031/aiot-fall-qwen3.5-2b-gguf-r2) · [r1](https://huggingface.co/yeopeter1031/aiot-fall-qwen3.5-2b-gguf-r1)
 - [모델: 최종 LoRA + 중간 체크포인트 5개](https://huggingface.co/yeopeter1031/aiot-fall-qwen3.5-2b-lora-r1/tree/acd4d0a750731a600386d27c3969deb789dc6f1e) — 루트는 평가에 사용한 step 592입니다. 단독 모델이 아니므로 같은 저장소의 카드에 명시된 Qwen 원본과 함께 사용합니다.
 - [티처 입력·출력, 선별 이력, 실제 SFT 분할](https://huggingface.co/datasets/yeopeter1031/aiot-fall-dialogue-teacher-10k-r1/tree/9082fca9a954148bba5deeee6cdb459b457414b2) — 학습에는 `sft/train.jsonl`만 사용합니다. 후보 보관 파일에는 검증 사례도 포함됩니다.
 - [합성 음성 원본과 대화 ID별 매핑](https://huggingface.co/datasets/yeopeter1031/aiot-fall-dialogue-synthetic-audio-r1/tree/0b899dc20412071f3da36cea538b66e5b12ff144) — `row_audio.jsonl`에서 해당 턴의 ZIP과 WAV 경로를 확인할 수 있습니다. 실제 사람이나 낙상 현장의 녹음은 아닙니다.
