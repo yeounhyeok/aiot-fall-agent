@@ -73,5 +73,17 @@ class Flow(unittest.TestCase):
         self.assertEqual(monitor(io, io, one=True, log=lambda _: None, alerts=True), 'no_response_alert')
 
 
+    def test_sensor_drop_mid_dialogue_does_not_end_the_episode(self):
+        from runtime.imu import SensorError
+        class Dropped(Replay):
+            def snapshot(self):
+                if self.turn >= 1:
+                    raise SensorError('no contiguous follow-up observation')
+                return 's'
+        io = Dropped('help')
+        self.assertEqual((monitor(io, io, one=True, log=lambda _: None, alerts=True), io.sent), ('raise_alert', 1))
+        self.assertTrue(all(h['sensor'] for hist in io.histories for h in hist))
+
+
 if __name__ == '__main__':
     unittest.main()

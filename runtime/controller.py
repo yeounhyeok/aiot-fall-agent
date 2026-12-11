@@ -23,6 +23,7 @@ def route(decision, transcript):
 import re
 
 DEVICE_ERRORS = (ValueError, RuntimeError, OSError)  # DialogueError is a RuntimeError; sensor faults are raised elsewhere
+SENSOR_GAP = '최근 0.5초 측정: 센서 연결이 끊겨 값이 없습니다.'
 SILENT_LIMIT = 2      # consecutive unanswered questions after a confirmed fall -> emergency (scenario D)
 SOS_REPEAT = 3        # times the on-device 'help me' alarm is played after a no-response escalation
 # Safety net over the language model: a close decision is never accepted when the reply itself says otherwise.
@@ -87,7 +88,15 @@ def check_event(sensor, io, *, max_turns=4, log=print, alerts=False, trace=None,
         ok, text = _try(io.listen, 'listen', log, trace)
         text = (text or '').strip() if ok else ''
         silent = 0 if text else silent + 1
-        observation = sensor.snapshot()  # fresh after this reply, not the triggering window
+        try:
+            observation = sensor.snapshot()  # fresh after this reply, not the triggering window
+        except DEVICE_ERRORS as exc:
+            # The sensor can drop mid-dialogue (BLE link lost after a hard fall). The person still gets asked and the
+            # alert path still works; the transport reconnects or ends the run once this episode is over.
+            observation = history[-1]['sensor'] if history else SENSOR_GAP
+            log(f'sensor_gap: {exc}')
+            if trace:
+                trace('sensor_gap', error=str(exc)[:200])
         history.append({'sensor':observation,'device':QUESTIONS[question],'transcript':text})
         history = history[-2:]
         decision = None
