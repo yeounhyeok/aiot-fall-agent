@@ -84,11 +84,26 @@ def check_event(sensor, io, *, max_turns=4, log=print, alerts=False, trace=None,
     return 'unresolved'
 
 
-def monitor(sensor, io, *, one=False, max_turns=4, alerts=False, log=print, trace=None, silence_alert=True):
+def monitor(sensor, io, *, one=False, max_turns=4, alerts=False, log=print, trace=None, silence_alert=True, posture_deg=None):
+    """posture_deg: if set and the sensor supports it, ask only when the body orientation changed by at least this many
+    degrees after the impact (jumps/stumbles keep the posture). Unknown posture (missing samples) never suppresses."""
     while True:
         log('monitoring')
         sensor.wait_candidate()
         log('fall_candidate')
+        if posture_deg is not None and hasattr(sensor, 'posture_change'):
+            tilt = sensor.posture_change()
+            if trace:
+                trace('posture_gate', tilt_deg=None if tilt is None else round(tilt, 1), threshold_deg=posture_deg,
+                      passed=tilt is None or tilt >= posture_deg)
+            if tilt is not None and tilt < posture_deg:
+                log(f'posture unchanged ({tilt:.0f} deg < {posture_deg:g}): no dialogue')
+                sensor.rearm()
+                log('rearmed after posture_reject')
+                if one:
+                    return 'posture_reject'
+                continue
+            log('posture changed (' + ('unknown' if tilt is None else f'{tilt:.0f} deg') + ')')
         result = check_event(sensor,io,max_turns=max_turns,alerts=alerts,log=log,trace=trace,silence_alert=silence_alert)
         sensor.rearm()  # do not open a second episode for the same sustained score
         log('rearmed after '+result)

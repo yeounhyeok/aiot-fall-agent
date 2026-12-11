@@ -29,6 +29,9 @@ U32 = 0xffffffff
 FRAME = re.compile(rb'IMU1,(\d{1,10}),(\d{1,10}),([0-9A-Fa-f]{28})\r?\n')
 WINDOW, STRIDE, RECENT = 300, 25, 50
 STALE, STARTUP = 0.75, 6.0
+# Post-impact posture gate: gravity direction 4..2.5 s before the candidate vs 2..4 s after it.
+# Nano 33 trials (left hip, 42): falls 72-101 deg; jump <=8, walk <=6, sit <=31 (lie_down 69-86 never scores).
+POSTURE_PRE, POSTURE_POST, POSTURE_MIN_ROWS = (-4.0, -2.5), (2.0, 4.0), 50
 
 
 class SensorError(RuntimeError):
@@ -146,6 +149,8 @@ class WiredIMU:
         self.total = 0
         self.armed, self.active = True, False
         self.unlock_at = 0.0
+        self.hist = deque(maxlen=900)  # (host time, (ax, ay, az) g) for the posture gate, ~9 s
+        self.cand_at = None
 
     def _open_transport(self):
         return _open_port(self.port, self.baudrate)
@@ -229,6 +234,7 @@ class WiredIMU:
                         continue
                     now = time.monotonic()
                     self.runlog.raw(now, *frame)
+                    self.hist.append((now, frame[2][:3]))
                     p = self.stream.push(frame)
                     if self.stream.count <= 1:
                         self.pending = None
@@ -268,10 +274,37 @@ class WiredIMU:
                     self.pending = None
                     if time.monotonic() - when <= STALE:
                         self.active = True
+                        self.cand_at = when
                         self.runlog.event('candidate_taken', p=round(p, 6))
                         return p
                     self.runlog.event('candidate_stale', p=round(p, 6))
                 self.cv.wait(0.1)
+
+    def posture_change(self):
+        """Block until POSTURE_POST has elapsed after the taken candidate, then return the angle (deg) between the
+        mean gravity vector before and after it. None = not enough contiguous samples (caller must not reject on it)."""
+        with self.cv:
+            if not self.active or self.cand_at is None:
+                raise RuntimeError('posture_change needs a taken candidate')
+            t0 = self.cand_at
+            while time.monotonic() < t0 + POSTURE_POST[1]:
+                self._check()
+                self.cv.wait(0.1)
+            rows = list(self.hist)
+        def mean(lo, hi):
+            sel = [x for t, x in rows if t0 + lo <= t < t0 + hi]
+            return [sum(c) / len(sel) for c in zip(*sel)] if len(sel) >= POSTURE_MIN_ROWS else None
+        pre, post = mean(*POSTURE_PRE), mean(*POSTURE_POST)
+        if pre is None or post is None:
+            self.runlog.event('posture_check', tilt_deg=None, reason='insufficient samples')
+            return None
+        n1, n2 = math.hypot(*pre), math.hypot(*post)
+        if n1 < 1e-6 or n2 < 1e-6:
+            self.runlog.event('posture_check', tilt_deg=None, reason='zero gravity vector')
+            return None
+        deg = math.degrees(math.acos(max(-1.0, min(1.0, sum(a * b for a, b in zip(pre, post)) / (n1 * n2)))))
+        self.runlog.event('posture_check', tilt_deg=round(deg, 1), pre=[round(v, 3) for v in pre], post=[round(v, 3) for v in post])
+        return deg
 
     def snapshot(self):
         """Observe half a second after the call, independent of the triggering score."""
