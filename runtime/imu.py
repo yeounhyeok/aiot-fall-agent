@@ -187,13 +187,25 @@ class WiredIMU:
             raise SensorError('IMU acquisition failed: ' + str(self.error)) from self.error
         if self.thread is None or self.stop.is_set():
             raise SensorError('wired IMU is not running')
+        if getattr(getattr(self, 'serial', None), 'reconnecting', False):
+            return  # BLE link is being re-established (bounded by the transport); no samples is expected, not a fault
         if time.monotonic() > (self.started + STARTUP if self.last is None else self.last + STALE):
             raise SensorError('IMU stream is stale')
 
     def _read(self):
         try:
             last_score = self.started
+            link_down = False
             while not self.stop.is_set():
+                rec = bool(getattr(self.serial, 'reconnecting', False))
+                if rec != link_down:
+                    link_down = rec
+                    self.runlog.event('ble_link_lost' if rec else 'ble_link_restored', reconnects=getattr(self.serial, 'reconnects', None))
+                    if not rec:
+                        self.stream.lost('ble_reconnect')
+                        self.pending = None
+                if rec:
+                    self.last = last_score = time.monotonic()
                 if self.serial.in_waiting > 1024:
                     raise SensorError('serial backlog; samples are not live')
                 line = self.serial.read_until(b'\n', 80)

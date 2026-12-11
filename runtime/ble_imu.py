@@ -11,6 +11,7 @@ SERVICE = '7e516880-7e4e-48f1-a2ab-792dbae80300'
 SAMPLE = '7e516880-7e4e-48f1-a2ab-792dbae80301'
 BATCH = '7e516880-7e4e-48f1-a2ab-792dbae80302'  # Nano 33 BLE firmware only; UNO R4 firmware stays K=1
 HEAD, ROW, KMAX, TICK_US, U32 = 8, 12, 5, 10000, 0xffffffff
+RECONNECT_S = 60  # how long a dropped link may stay down (sensor blind) before the runtime gives up
 
 
 def to_imu1_frames(payload):
@@ -49,6 +50,8 @@ class BLEPort:
         self.stop = threading.Event()
         self.ready = threading.Event()
         self.error = None
+        self.reconnecting = False  # True while the link is down and being re-established (consumers must not read it as healthy)
+        self.reconnects = 0
         self.thread = threading.Thread(target=self._worker, daemon=True, name='ble-notifications')
         self.thread.start()
         if not self.ready.wait(32) or self.error:
@@ -56,8 +59,25 @@ class BLEPort:
             raise SensorError('BLE subscription failed: ' + str(self.error or 'timeout'))
 
     def _worker(self):
+        down_since = None
         try:
-            asyncio.run(self._receive())
+            while not self.stop.is_set():
+                try:
+                    asyncio.run(self._receive())
+                    return  # stop requested
+                except Exception as exc:
+                    if self.stop.is_set():
+                        return
+                    if not self.ready.is_set():
+                        raise  # never connected once: fail startup loudly, no retry
+                    now = time.monotonic()
+                    if down_since is None or self.reconnecting is False:
+                        down_since = now
+                    self.reconnecting = True
+                    self.reset_input_buffer()
+                    if now - down_since > RECONNECT_S:
+                        raise SensorError(f'BLE link down for more than {RECONNECT_S}s: {exc}') from exc
+                    self.stop.wait(1.0)
         except Exception as exc:
             self.error = exc
         finally:
@@ -88,6 +108,10 @@ class BLEPort:
             await asyncio.wait_for(client.start_notify(char, receive), 5)
             if service.get_characteristic(BATCH) is not None:
                 await self._negotiate(client)
+            self.reset_input_buffer()
+            if self.ready.is_set():
+                self.reconnects += 1
+            self.reconnecting = False
             self.ready.set()
             while not self.stop.is_set() and self.error is None:
                 if disconnected.is_set() or not client.is_connected:
