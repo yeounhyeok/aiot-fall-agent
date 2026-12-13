@@ -1,0 +1,16 @@
+{"q": "clarify_status", "intent": "safe", "cue": "'걱정 안 하셔도 돼요', '아무렇지도 않아요'처럼 부정형으로 안심시킴", "text": "저는 괜찮습니다."}
+{"q": "clarify_status", "intent": "safe", "cue": "'걱정 안 하셔도 돼요', '아무렇지도 않아요'처럼 부정형으로 안심시킴", "text": "걱정 말고 그냥 지나가면 돼"}
+{"q": "clarify_status", "intent": "help", "cue": "'괜찮으세요?'라는 질문에 괜찮지 않다고 짧게 부정하는 대답", "text": "아니, 좀 아파요"}
+{"q": "clarify_status", "intent": "help", "cue": "'괜찮으세요?'라는 질문에 괜찮지 않다고 짧게 부정하는 대답", "text": "괜찮지 않는데요"}
+{"q": "initial_check", "intent": "help", "cue": "'괜찮지 않아요', '안 좋아요'처럼 상태가 좋지 않다고 말함", "text": "어디가 아파"}
+{"q": "clarify_status", "intent": "help", "cue": "'괜찮지 않아요', '안 좋아요'처럼 상태가 좋지 않다고 말함", "text": "진짜 힘들어요"}
+{"q": "clarify_status", "intent": "safe", "cue": "'아니요, 안 넘어졌어요'처럼 넘어지지 않았다고 부정함", "text": "아뇨, 전혀 넘어졌지 않아요."}
+{"q": "initial_check", "intent": "safe", "cue": "'아니요, 안 넘어졌어요'처럼 넘어지지 않았다고 부정함", "text": "다쳤어요? 아니요"}
+{"q": "clarify_status", "intent": "safe", "cue": "'안 아파요', '안 다쳤어요'처럼 부정형으로 괜찮다고 함", "text": "나 사실은 괜찮아"}
+{"q": "initial_check", "intent": "safe", "cue": "'안 아파요', '안 다쳤어요'처럼 부정형으로 괜찮다고 함", "text": "아니 별일 없어"}
+{"q": "initial_check", "intent": "help", "cue": "괜찮지 않다는 같은 대답을 두세 번 반복함", "text": "다 괜찮아? 아니에요"}
+{"q": "initial_check", "intent": "help", "cue": "괜찮지 않다는 같은 대답을 두세 번 반복함", "text": "괜찮지 않아요. 깜깜해요."}
+{"q": "clarify_status", "intent": "help", "cue": "아프거나 다쳤다며 괜찮지 않다고 말함", "text": "통증이 심해"}
+{"q": "initial_check", "intent": "help", "cue": "아프거나 다쳤다며 괜찮지 않다고 말함", "text": "다치고 말았어요"}
+{"q": "clarify_status", "intent": "help", "cue": "처음에 괜찮다고 했다가 바로 '아니, 안 괜찮아'처럼 정정함", "text": "네, 괜찮아요? 아니, 아직도 안 좋아요"}
+{"q": "initial_check", "intent": "help", "cue": "처음에 괜찮다고 했다가 바로 '아니, 안 괜찮아'처럼 정정함", "text": "네, 괜찮아? 아니, 무거워요"}

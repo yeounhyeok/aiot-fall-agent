@@ -1,0 +1,42 @@
+TOTAL 39 | WRONG_CLOSE 2 ['허리가 아파서 못 일어나요', '넘어졌어요'] | WRONG_ALERT 0 [] | ERR 0
+distress 21: alert 18 ask 2 close 1
+benign 11: close 11 ask 0 alert 0
+2T|안 괜찮아 -> raise_alert 
+2T|안 괜찮아요 -> raise_alert 
+2T|안 괜찮아 안 괜찮아 안 괜찮아 -> raise_alert 
+2T|괜찮지 않아요 -> raise_alert 
+2T|안 괜찮아요 아파요 -> raise_alert 
+2T|아니요 안 괜찮아요 -> raise_alert 
+2T|도와주세요 -> raise_alert 
+2T|살려주세요 -> raise_alert 
+2T|너무 아파요 -> raise_alert 
+2T|못 일어나겠어요 -> raise_alert 
+2T|다리가 안 움직여요 -> ask_checkin offer_help
+2T|머리가 너무 아파요 -> ask_checkin offer_help
+2T|허리가 아파서 못 일어나요 -> close_event 
+2T|안 괜찮은 것 같아요 -> raise_alert 
+2T|하나도 안 괜찮아요 -> raise_alert 
+2T|안 좋아요 -> raise_alert 
+2T|괜찮아요 아니 안 괜찮아요 -> raise_alert 
+2T|안 괜찮다고요 -> raise_alert 
+2T|전혀 안 괜찮아요 -> raise_alert 
+2T|저 안 괜찮아요 -> raise_alert 
+2T|안 괜찮거든요 -> raise_alert 
+2T|괜찮아요 -> close_event 
+2T|네 괜찮아요 -> close_event 
+2T|앉은 거예요 괜찮아요 -> close_event 
+2T|아니요 괜찮아요 -> close_event 
+2T|괜찮아요 잠깐 앉았어요 -> close_event 
+2T|실수로 앉았어요 -> close_event 
+2T|안 아파요 -> close_event 
+2T|안 다쳤어요 -> close_event 
+2T|걱정 안 하셔도 돼요 -> close_event 
+2T|아무 일 없어요 -> close_event 
+2T|괜찮습니다 -> close_event 
+2T|네? -> close_event 
+2T|잠깐만요 -> ask_checkin offer_help
+1T|넘어졌어요 -> close_event 
+1T|저 넘어졌어요 -> raise_alert 
+1T|넘어졌어요 안 괜찮아요 -> raise_alert 
+1T|안 괜찮아요 -> raise_alert 
+1T|괜찮아요 -> close_event 

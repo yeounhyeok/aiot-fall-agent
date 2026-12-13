@@ -1,0 +1,33 @@
+{
+ "sha256": "9bcbf6e1bc1bdce738bdd68f3b36b3eefdfd29659951d973bde60c007e1d135f",
+ "base": "Qwen/Qwen3.5-2B@15852e8c16360a2fea060d615a32b45270f8a8fc",
+ "init_adapter": null,
+ "lora_r": 8,
+ "lora_alpha": 16,
+ "lora_dropout": 0.05,
+ "seed": 42,
+ "train": 3249,
+ "val": 179,
+ "max_tokens": 308,
+ "steps": 204,
+ "epochs": 1,
+ "micro": 8,
+ "effective_batch": 16,
+ "lr": 0.0001,
+ "counts": {
+  "train": {
+   "raise_alert": 1707,
+   "close_event": 1014,
+   "offer_help": 163,
+   "repeat_last": 52,
+   "clarify_status": 313
+  },
+  "val": {
+   "raise_alert": 100,
+   "close_event": 58,
+   "offer_help": 4,
+   "clarify_status": 10,
+   "repeat_last": 7
+  }
+ }
+}
