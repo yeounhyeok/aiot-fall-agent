@@ -207,6 +207,10 @@ class LocalDialogue:
         samples = np.frombuffer(data, dtype='<i2').astype('float32') / 32768.0
         if not samples.size or np.sqrt(np.mean(samples ** 2)) <= 1e-4:
             return ''
+        from . import micgate
+        self.last_gate = micgate.check(samples)
+        if not self.last_gate['ok']:
+            return ''           # quieter than the input threshold: treat as no answer, never let the ASR invent a word
         recognizer = self._load_asr()
         stream = recognizer.create_stream()
         stream.accept_waveform(RATE, samples)

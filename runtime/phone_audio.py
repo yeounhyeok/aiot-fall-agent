@@ -344,7 +344,9 @@ class PhoneDialogue(LocalDialogue):
         except DialogueError as exc:
             self.bus.error('음성 인식', exc)
             raise
-        self.bus.publish('heard', text=text, empty=not text.strip(), level=round(rms(pcm)))
+        g = getattr(self, 'last_gate', None) or {}
+        self.bus.publish('heard', text=text, empty=not text.strip(), level=round(rms(pcm)),
+                         peak_level=g.get('level'), threshold=g.get('threshold'), loud_ms=g.get('loud_ms'))
         return text
 
     def _capture(self, frames):

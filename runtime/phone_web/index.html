@@ -255,7 +255,7 @@ function onEvent(e) {
     case 'say': liveOn('안내 말하는 중', 0); bubble('ag', '에이전트', e.text); break;
     case 'listen': liveOn('듣는 중', e.seconds); break;
     case 'transcribing': liveOn('음성 인식 중…', 0); break;
-    case 'heard': liveOff(); bubble('us' + (e.empty ? ' empty' : ''), '사용자(인식 결과)', e.empty ? '(응답 없음)' : e.text); break;
+    case 'heard': liveOff(); bubble('us' + (e.empty ? ' empty' : ''), '사용자(인식 결과)', (e.empty ? '(응답 없음)' : e.text) + (e.threshold != null ? ' · 입력 ' + e.peak_level + ' / 기준 ' + e.threshold : '')); break;
     case 'posture': {
       const t = e.tilt == null ? '측정 불가' : Math.round(e.tilt) + '°';
       bubble('sys', '', '자세 확인: 충격 후 ' + t + ' 변화 (기준 ' + Math.round(e.threshold) + '°) → ' + (e.passed ? '대화를 시작합니다' : '일상 행동으로 보고 넘어갑니다')); break; }
