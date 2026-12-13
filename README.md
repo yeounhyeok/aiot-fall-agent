@@ -26,18 +26,18 @@
 
 ```mermaid
 flowchart LR
-  IMU["Nano 33 BLE<br/>골반 IMU 100 Hz"] -- BLE --> CNN
+  IMU["Nano 33 BLE<br/>골반 IMU 100 Hz"] -- "BLE" --> CNN
   subgraph JETSON["Jetson Orin Nano (오프라인 추론)"]
-    CNN["1D CNN ×5 앙상블<br/>3초 창 · 낙상 점수"] --> GATE자세 변화<br/>≥ 50°?
-    GATE -- 예 --> DLG["대화 루프"]
-    GATE -- 아니요 --> CNN
-    DLG --> ASR["한국어 Zipformer<br/>(+ 마이크 입력 게이트)"]
+    CNN["1D CNN ×5 앙상블<br/>3초 창 · 낙상 점수"] --> GATE{"자세 변화<br/>50° 이상?"}
+    GATE -- "예" --> DLG["대화 루프"]
+    GATE -- "아니요" --> CNN
+    DLG --> ASR["한국어 Zipformer<br/>+ 마이크 입력 게이트"]
     ASR --> LLM["Qwen3.5-2B LoRA r3<br/>GGUF · llama.cpp CUDA"]
     LLM --> NET["안전망 규칙"]
   end
-  PHONE["폰 브라우저<br/>스피커 · 마이크"] <-- "HTTPS (Cloudflare Tunnel → NPM → tailnet)" --> DLG
-  NET -- raise_alert / 무응답 2회 --> TG["보호자 텔레그램"]
-  NET -- close_event --> CNN
+  PHONE["폰 브라우저<br/>스피커 · 마이크"] <-- "HTTPS: Cloudflare Tunnel → NPM → tailnet" --> DLG
+  NET -- "raise_alert 또는 무응답 2회" --> TG["보호자 텔레그램"]
+  NET -- "close_event" --> CNN
 ```
 
 ## 최종 제출 구성
