@@ -7,6 +7,33 @@ from .controller import monitor
 from .runlog import DEFAULT_ROOT, RunLog, Live
 
 
+SENSOR_RETRY_S = 5.0
+
+
+def run_with_sensor_wait(make_imu, run, *, log=print, bus=None, retry_s=SENSOR_RETRY_S, sleep=None):
+    """Open the sensor and run; if it is missing or fails (SensorError) report that and try again, for as long as the
+    process lives. Only SensorError is retried: dialogue, phone and programming errors still end the run."""
+    import time
+    from .imu import SensorError
+    sleep = sleep or time.sleep
+    tries = 0
+    while True:
+        try:
+            with make_imu() as sensor:
+                if tries and bus is not None:
+                    bus.error('센서', '센서 연결됨', 'info')
+                return run(sensor)
+        except SensorError as exc:
+            tries += 1
+            log(f'sensor unavailable ({exc}); trying again in {retry_s:.0f}s [#{tries}]')
+            if bus is not None:
+                bus.publish('ble', state='wait')
+                if tries == 1 or tries % 12 == 0:
+                    bus.error('센서', f'센서를 못 찾음: {exc} - 계속 찾는 중 (보드 전원·거리 확인)', 'info')
+            sleep(retry_s)
+
+
+
 def main():
     p = argparse.ArgumentParser(description='Fall Agent (USB / BLE IMU)')
     sub = p.add_subparsers(dest='mode',required=True)
@@ -35,7 +62,7 @@ def main():
         from .replay import Replay
         sim = Replay(args.scenario)
         return monitor(sim,sim,one=True,alerts=True)
-    from .imu import WiredIMU
+    from .imu import WiredIMU, SensorError
     if args.phone_bind:
         if args.mic or args.speaker:
             p.error('--phone-bind replaces --mic/--speaker')
@@ -76,13 +103,18 @@ def main():
         trace = runlog.event
     error = None
     try:
-        if args.ble_address:
-            from .ble_imu import BluetoothIMU
-            imu = BluetoothIMU(args.ble_address, log=runlog)
-        else:
-            imu = WiredIMU(port=args.port, log=runlog)
-        with imu as sensor:
+        def make_imu():
+            if args.ble_address:
+                from .ble_imu import BluetoothIMU
+                return BluetoothIMU(args.ble_address, log=runlog)
+            return WiredIMU(port=args.port, log=runlog)
+        def run(sensor):
             return monitor(sensor,io,one=args.once,max_turns=args.max_turns,alerts=args.discord,log=log,trace=trace,silence_alert=not args.no_silence_alert,posture_deg=args.posture_deg or None)
+        if os.environ.get('FALL_SENSOR_WAIT') == '1' and not args.once:
+            # demo mode (demo/siyeon_run.sh): a missing or lost sensor never ends the run, so the phone page stays up
+            return run_with_sensor_wait(make_imu, run, log=log, bus=bus)
+        with make_imu() as sensor:
+            return run(sensor)
     except BaseException as exc:
         error = repr(exc)
         raise
