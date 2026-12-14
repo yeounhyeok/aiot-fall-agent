@@ -12,6 +12,8 @@
 골반에 찬 **무선 IMU(Nano 33 BLE)**가 100 Hz로 움직임을 보냅니다. **Jetson**의 1D CNN 앙상블이 낙상 후보를 찾고, 넘어진 자세인지 한 번 더 확인합니다. 그다음 **폰 스피커로 "괜찮으세요?"라고 묻습니다.** 대답은 한국어 음성 인식을 거쳐 **2B 대화 LLM**이 판단하고, 결과에 따라 상황 종료, 보호자 텔레그램 알림, 주변 경보 중 하나로 이어집니다. 모델은 모두 Jetson 안에서 오프라인으로 돌아갑니다.
 
 > 2조 · 지능형 IoT 통신시스템 기말 프로젝트 (임가영 · 손한솔 · 여운혁 · 양정재)
+>
+> 🎬 **시연 영상**: [Google Drive 폴더](https://drive.google.com/drive/folders/1P8UzUGeYVRAkeS_2wgh1RAFczN-gmAhL?usp=drive_link) (mp4 2개)
 
 ## 시연 시나리오
 
